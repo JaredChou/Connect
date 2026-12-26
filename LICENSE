@@ -1,0 +1,68 @@
+Connect 个人自用许可 1.0
+Connect Personal Use License 1.0
+
+Copyright © 2026 JaredChou
+
+一、适用范围
+本许可适用于权利人享有权利的 Connect 源码、文档、资源和由其生成的程序，
+包括其中受保护的部分及其修改版。第三方组件遵循各自的许可，本许可不限制
+任何人依据该等许可或依法享有的权利。
+
+二、个人自用
+自然人可以免费获取、阅读、研究、编译、运行和私下修改本软件，仅限本人
+非商业使用。可以在本人控制的设备上自建节点、保留必要的私人副本并在这些
+设备间安装或更新。请保留原有的版权及许可声明。
+
+三、限制
+未经权利人另行书面许可，不得向他人提供、分发、转授权或另行发布本软件
+或其修改版，包括源码、补丁中受保护的部分、可执行文件、安装包、镜像和
+预配置版本。免费分享同样受限。可以分享原始仓库的链接。
+不得商用、收费、出售、出租、捆绑销售、付费代搭、经营收费节点或托管服务，
+也不得通过广告、订阅、付费支持或其他方式直接或间接利用本软件营利。
+
+四、GitHub 平台例外
+对于权利人发布到 GitHub 公开仓库的内容，保留 GitHub 服务条款要求的
+平台内权利，包括通过 GitHub 查看及在站内 Fork 仓库。此例外仅限该条款
+要求的范围，不额外授权站外分发、另行发布或商业使用。
+
+五、其他
+未明确授予的权利由权利人保留。违反本许可将终止其授予的权限。在适用
+法律允许的最大范围内，本软件按现状提供，不作担保，权利人不承担因使用
+或无法使用本软件而产生的损失。中英文不一致时以中文为准。
+
+1. Scope
+This license covers the rights holder's Connect source, documentation, assets
+and resulting software, including protected portions and modifications.
+Third-party components remain under their own licenses. Nothing here limits
+rights independently granted by those licenses or by applicable law.
+
+2. Personal use
+An individual may obtain, read, study, build, run and privately modify the
+software free of charge solely for their own noncommercial use. This includes
+self-hosting a node, keeping necessary private copies and installing or
+updating on devices the individual controls. Retain existing copyright and
+license notices.
+
+3. Restrictions
+Without separate written permission from the rights holder, do not provide,
+redistribute, sublicense or republish the software or modifications to others.
+This includes source, protected portions in patches, binaries, installers,
+images and preconfigured builds, even when supplied free of charge. Linking
+to the original repository is permitted.
+No commercial use, fees, sales, rentals, bundling for sale, paid setup,
+commercial hosting, paid nodes, advertising, subscriptions, paid support
+or other direct or indirect monetization is permitted.
+
+4. GitHub service exception
+For content the rights holder makes public on GitHub, the rights required
+under GitHub's Terms of Service are preserved, including viewing and
+forking within GitHub. This exception extends only as far as required by
+those terms. It grants no additional right to redistribute outside GitHub,
+republish or use commercially.
+
+5. Other terms
+All rights not expressly granted are reserved. The permissions granted by
+this license terminate on breach. To the maximum extent permitted by law,
+the software is provided as is, without warranties, and the rights holder
+is not liable for losses arising from its use or inability to use it.
+The Chinese text controls in case of any discrepancy.
