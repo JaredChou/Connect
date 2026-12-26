@@ -1,0 +1,30 @@
+#pragma code_page(65001)
+#include <windows.h>
+101 ICON "assets/connect.ico"
+1 RT_MANIFEST "assets/connect.manifest"
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "080404b0"
+  BEGIN
+    VALUE "FileDescription", "Connect 私人串流\0"
+    VALUE "ProductName", "Connect\0"
+    VALUE "FileVersion", "0.1.0\0"
+    VALUE "ProductVersion", "0.1.0\0"
+    VALUE "InternalName", "Connect\0"
+    VALUE "OriginalFilename", "Connect.exe\0"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+    VALUE "Translation", 0x804, 1200
+ END
+END

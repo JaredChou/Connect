@@ -1,0 +1,15 @@
+{
+  "public_ip": "127.0.0.1",
+  "listen_ip": "127.0.0.1",
+  "port": 4433,
+  "allow_join": true,
+  "relay": true,
+  "quic_discovery": true,
+  "rendezvous": true,
+  "diagnostics": false,
+  "reports": false,
+  "updates": false,
+  "max_connections": 80,
+  "relay_bytes_per_second": 4000000,
+  "relay_burst_bytes": 512000
+}

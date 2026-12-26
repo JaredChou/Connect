@@ -1,0 +1,79 @@
+[package]
+name = "connect-client"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "Connect"
+path = "src/main.rs"
+
+[features]
+
+diagnostics=[]
+
+[dependencies]
+etherparse="0.19"
+reed-solomon-simd="=3.1.0"
+connect-link.workspace = true
+connect-interface = {path="../network"}
+anyhow.workspace = true
+bytes.workspace = true
+iroh = { workspace=true, features=["unstable-net-report","unstable-custom-transports"] }
+noq-proto = { version = "=1.7.0", default-features = false }
+noq = { version = "=1.7.0", default-features = false }
+iroh-relay.workspace = true
+iroh-base.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+rcgen = { version = "=0.14.12", default-features = false, features = ["ring"] }
+portmapper = { version = "=0.20.3", default-features = false }
+netwatch = { version = "=0.20.3", default-features = false }
+socket2 = "=0.6.7"
+rustls.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+hex.workspace = true
+sha2.workspace = true
+reqwest = { version="0.13", default-features=false }
+futures-util = {version="0.3", default-features=false,features=["sink"]}
+tokio-websockets = {version="0.13",default-features=false,features=["client","ring"]}
+postcard = { version = "1",default-features=false,features=["use-std"] }
+crossbeam-channel = "0.5"
+tempfile = "3"
+lzma-rust2 = { version="=0.27.0", default-features=false, features=["std","xz"] }
+cpal = "0.18.2"
+opus = "0.4"
+speexdsp-resampler = "0.1"
+ringbuf = "0.5.3"
+openh264 = "0.9.10"
+sdl3-sys = {version="=0.6.8",default-features=false,features=["build-from-source-static","no-default-subsystems","sdl-joystick","sdl-haptic","sdl-hidapi","sdl-sensor"]}
+vigem-client = { version = "0.1.4", features=["unstable_xtarget_notification"] }
+windows-sys = { workspace = true, features=[
+    "Win32_NetworkManagement_IpHelper","Win32_NetworkManagement_Ndis",
+    "Win32_Devices_HumanInterfaceDevice","Win32_Foundation","Win32_Graphics_Gdi","Win32_Graphics_Dwm",
+    "Win32_Graphics_GdiPlus","Win32_Media_Multimedia","Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi","Win32_UI_Input","Win32_UI_Input_KeyboardAndMouse","Win32_UI_Input_XboxController",
+    "Win32_UI_Controls","Win32_UI_Shell","Win32_System_LibraryLoader","Win32_System_Memory",
+    "Win32_System_DataExchange","Win32_System_Threading","Win32_System_SystemInformation","Win32_System_SystemServices",
+    "Win32_System_Com","Win32_Storage_FileSystem","Win32_Security","Win32_System_Registry",
+    "Win32_System_WindowsProgramming","Win32_System_Performance","Win32_System_Console","Win32_System_Pipes","Win32_System_IO",
+    "Win32_UI_Input_Ime","Win32_Globalization","Win32_System_Diagnostics_Debug","Win32_System_Ole",
+    "Win32_UI_Accessibility","Win32_System_JobObjects","Win32_System_ProcessStatus","Win32_Networking_WinSock"
+]}
+[build-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+iroh-base.workspace = true
+hex.workspace = true
+rustls.workspace = true
+cc = "1"
+embed-resource = "3"
+sha2.workspace = true
+syn = {version = "=2.0.119", features = ["full", "visit"]}
+
+[dev-dependencies]
+n0-watcher = "=1.0.1"
+iroh = { workspace = true, features=["unstable-custom-transports"] }
+windows-sys = { workspace = true, features=["Win32_System_StationsAndDesktops"] }
+png = "0.18"
