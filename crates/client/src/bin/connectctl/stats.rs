@@ -1,101 +1,20 @@
 //! Take a bounded, read-only snapshot. No calls into the GUI's logger or uploader.
+use crate::local_file::{invalid, pin};
+pub use crate::local_file::{pin_local, regular};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    fs::{self, File, OpenOptions},
-    io::{self, Read},
-    os::windows::{
-        fs::{MetadataExt, OpenOptionsExt},
-        io::AsRawHandle,
-    },
-    path::{Component, Path, PathBuf, Prefix},
+    fs, io,
+    path::Path,
     time::{SystemTime, UNIX_EPOCH},
-};
-use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, GetDriveTypeW, GetFileInformationByHandle,
 };
 
 const HEADER: &[u8] = b"Connect local diagnostics v2\n";
 const LIMIT: u64 = 512 * 1024;
 const WEEK_MS: u64 = 7 * 86_400_000;
 
-fn invalid() -> io::Error {
-    io::ErrorKind::InvalidData.into()
-}
-
-fn normal(meta: &fs::Metadata) -> bool {
-    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
-}
-
-pub fn regular(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && normal(&m))
-}
-
-fn pin(dir: &Path) -> io::Result<File> {
-    let f = OpenOptions::new()
-        .access_mode(FILE_READ_ATTRIBUTES)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
-        .open(dir)?;
-    let meta = f.metadata()?;
-    if !meta.is_dir() || !normal(&meta) {
-        return Err(invalid());
-    }
-    Ok(f)
-}
-
-// Keep directory handles until the read completes. Never traverse junctions,
-// UNC names, mapped network drives, or parent-directory references.
-pub fn pin_local(dir: &Path) -> io::Result<Vec<File>> {
-    let mut parts = dir.components();
-    let Some(Component::Prefix(prefix)) = parts.next() else {
-        return Err(invalid());
-    };
-    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
-        return Err(invalid());
-    };
-    if !matches!(parts.next(), Some(Component::RootDir)) {
-        return Err(invalid());
-    }
-    let root = [letter as u16, b':' as u16, b'\\' as u16, 0];
-    // DRIVE_REMOVABLE or DRIVE_FIXED.
-    if !matches!(unsafe { GetDriveTypeW(root.as_ptr()) }, 2 | 3) {
-        return Err(invalid());
-    }
-    let mut path = PathBuf::from(prefix.as_os_str());
-    path.push(r"\");
-    let mut dirs = Vec::new();
-    for part in parts {
-        let Component::Normal(name) = part else {
-            return Err(invalid());
-        };
-        path.push(name);
-        dirs.push(pin(&path)?);
-    }
-    Ok(dirs)
-}
-
 fn snapshot(path: &Path, session: &mut Session) -> io::Result<bool> {
-    let f = OpenOptions::new()
-        .read(true)
-        // Rotation must remain possible while we hold this specific file.
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)?;
-    let meta = f.metadata()?;
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    if !meta.is_file()
-        || !normal(&meta)
-        || meta.len() > LIMIT
-        || unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut info) } == 0
-        || info.nNumberOfLinks != 1
-    {
-        return Err(invalid());
-    }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    f.take(meta.len()).read_to_end(&mut bytes)?;
+    let bytes = crate::local_file::snapshot(path, LIMIT, true)?;
     let Some(rows) = bytes.strip_prefix(HEADER) else {
         return Ok(false);
     };

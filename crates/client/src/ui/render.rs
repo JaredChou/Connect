@@ -5,8 +5,6 @@ use connect_link::Device;
 pub const EDIT_FIELD: Box2 = Box2(278, 275, 344, 46);
 pub const CHAT_FIELD: Box2 = Box2(16, CH - 65, CW - 32, 48);
 const L: i32 = 36;
-const NODE_NAME: &str = crate::net::NODE_LABEL;
-const CITY: &str = crate::net::NODE_REGION;
 pub struct Paint<'a> {
     pub c: &'a Canvas,
     pub t: &'a mut Touch,
@@ -483,14 +481,14 @@ impl Paint<'_> {
         c.text(Box2(L + 43, cy - 16, 80, 32), "云服务器", 14, true, INK);
         c.text(
             Box2(L + 119, cy - 16, state - L - 220, 32),
-            NODE_NAME.trim(),
+            crate::net::profile().label.trim(),
             13,
             false,
             MUTED,
         );
         c.right(
             Box2(state - 104, cy - 16, 75, 32),
-            CITY.trim(),
+            crate::net::profile().region.trim(),
             13,
             false,
             MUTED,
@@ -512,9 +510,9 @@ impl Paint<'_> {
         if v.admin() {
             self.button(
                 Box2(state + 58, cy - 16, 85, 32),
-                "节点设置",
+                if v.node_offer.is_some() { "节点更新" } else { "节点设置" },
                 Tap::NodeSettings,
-                Quiet,
+                if v.node_offer.is_some() { Primary } else { Quiet },
             );
         }
         if let Some(rtt) = v.ping.filter(|_| online) {
@@ -1171,7 +1169,7 @@ impl Paint<'_> {
             );
         }
         if let Some(y) = header(5) {
-            let (label, detail) = if !crate::net::REPORTS {
+            let (label, detail) = if !crate::net::profile().reports {
                 ("记录本地诊断", "仅保存在本机。此客户端未启用日志上传。")
             } else if !v.roster.accept_reports || v.status != Status::Online {
                 ("记录诊断并自动上传", "当前仅保存在本机。节点允许接收后将自动上传连接诊断。")
@@ -1644,7 +1642,14 @@ impl Paint<'_> {
         let editor = &self.v.policy;
         let r = Box2(174, 83, 552, 444);
         self.modal_header(r, "节点设置");
-        c.text(Box2(305, 105, 335, 32), NODE_NAME.trim(), 13, false, MUTED);
+        if let Some(pkg) = &self.v.node_offer {
+            c.text(Box2(305, 105, 207, 32), &format!("新版 v{} 已就绪",pkg.update.version), 13, false, ACCENT);
+            if editor.pending.is_none() && !editor.dirty() {
+                self.button(Box2(517, 104, 129, 33), "查看更新", Tap::ReviewNodeUpgrade, Primary);
+            }
+        } else {
+            c.text(Box2(305, 105, 335, 32), crate::net::profile().label.trim(), 13, false, MUTED);
+        }
         let fields = [
             (Setting::Join, Icon::Shield, "允许新设备申请", "每台新设备仍需你批准。关闭不影响已批准的设备。"),
             (Setting::Relay, Icon::Network, "允许中继", "直连失败时可借用节点传输。关闭只限制新中继连接。"),
@@ -1718,6 +1723,16 @@ impl Paint<'_> {
         let Some(m) = v.modal.as_ref() else { return };
         let r = Box2(250, 175, 400, 260);
         match m {
+            Modal::ConfirmNodeUpgrade(pkg) => {
+                let r = Box2(219, 182, 462, 246);
+                self.modal_header(r, "更新并重启节点？");
+                c.text(Box2(246, 244, 398, 29), &format!("Connect 节点  v{}",pkg.update.version), 15, true, INK);
+                c.wrapped(Box2(246, 280, 400, 67),
+                    "节点服务会短暂离线，其他设备的中继串流可能中断。保留配置和设备记录，云服务器本身不会重启。",
+                    14, MUTED);
+                self.button(Box2(402, 358, 93, 40), "稍后", Tap::Cancel, Quiet);
+                self.button(Box2(506, 358, 147, 40), "确认更新并重启", Tap::Confirm, Primary);
+            }
             Modal::Upgrade => {
                 let r = Box2(250, 193, 400, 224);
                 let failure = v.update.failure.map(|f| f.message());

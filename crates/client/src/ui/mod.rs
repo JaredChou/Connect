@@ -1139,11 +1139,13 @@ pub fn start() -> Result<()> {
     let exists =
         unsafe { CreateMutexW(null(), 0, utf16("Local\\Connect.Open.Windows").as_ptr()) };
     ensure!(!exists.is_null(), "无法初始化实例锁");
-    let restarting = std::env::args()
-        .nth(1)
-        .is_some_and(|s| s.starts_with("--updated="));
+    let restarting = crate::site_start::restarting();
     let wait = unsafe { WaitForSingleObject(exists, if restarting { 8000 } else { 0 }) };
     if wait == WAIT_TIMEOUT {
+        if restarting {
+            unsafe { CloseHandle(exists); }
+            anyhow::bail!("等待旧客户端退出超时");
+        }
         let old = unsafe { FindWindowW(utf16(CLASS).as_ptr(), null()) };
         if !old.is_null() {
             unsafe {
@@ -1164,8 +1166,8 @@ pub fn start() -> Result<()> {
         wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED,
         "已有一个程序正在启动"
     );
-    let result = connect_link::identity::load_or_create(connect_link::identity::LOCAL_DEVICE, true)
-        .and_then(run);
+    let result = crate::site_start::prepare(restarting)
+        .and_then(|key| key.map_or(Ok(()), run));
     unsafe {
         ReleaseMutex(exists);
         CloseHandle(exists);

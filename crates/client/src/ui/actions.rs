@@ -317,7 +317,7 @@ impl Ui {
     fn dismiss_admin(&mut self, reason: &str) {
         if matches!(
             self.view.modal,
-            Some(Modal::NodeSettings | Modal::Members | Modal::ConfirmTrust(_) | Modal::ConfirmForget(_))
+            Some(Modal::NodeSettings | Modal::ConfirmNodeUpgrade(_) | Modal::Members | Modal::ConfirmTrust(_) | Modal::ConfirmForget(_))
         ) {
             self.dismiss();
             self.note(reason);
@@ -426,7 +426,7 @@ impl Ui {
         }
     }
     pub(super) fn scan_logs(&mut self) {
-        if (!crate::net::REPORTS && !cfg!(test))
+        if (!crate::net::profile().reports && !cfg!(test))
             || self.view.first || self.view.prefs.no_logs || self.view.logs == LogState::Sending
         {
             return;
@@ -722,6 +722,20 @@ impl Ui {
                 self.view.modal = Some(Modal::NodeSettings);
                 self.request_policy(false);
             }
+            Tap::ReviewNodeUpgrade => {
+                if self.view.admin() && self.view.modal == Some(Modal::NodeSettings)
+                    && self.view.policy.pending.is_none() && !self.view.policy.dirty()
+                    && let Some(pkg) = self.view.node_offer.clone()
+                {
+                    if self.view.busy() || self.queued {
+                        self.note("请在串流和传输结束后再更新节点");
+                        return;
+                    }
+                    self.dismiss();
+                    self.view.modal = Some(Modal::ConfirmNodeUpgrade(pkg));
+                    self.main.targets.clear();
+                }
+            }
             Tap::PolicyRead => self.request_policy(false),
             Tap::PolicySave => self.request_policy(true),
             Tap::PolicyToggle(setting) => {
@@ -772,6 +786,16 @@ impl Ui {
                         if let Some(t) = &self.view.tunnel {
                             t.link.accept();
                         }
+                    }
+                    Some(Modal::ConfirmNodeUpgrade(offer)) => {
+                        if self.view.admin() && self.view.roster.node_updates
+                            && !self.queued && !self.view.busy()
+                            && self.view.node_offer.as_ref() == Some(&offer)
+                            && self.send(Command::ApplyNodeUpgrade {offer, expires: Instant::now() + std::time::Duration::from_secs(5)})
+                        {
+                            self.view.node_offer = None;
+                            self.note("已请求应用更新，等待节点确认");
+                        } else { self.note("更新内容或连接已改变，请重新核对"); }
                     }
                     Some(Modal::Upgrade) => self.update(true),
                     Some(Modal::Exit) => self.quit(),
@@ -1059,7 +1083,7 @@ impl Ui {
                     install::UpdateStage::Verify,
                 ))),
             }
-        } else if self.view.status == Status::Online {
+        } else if self.view.status == Status::Online || crate::net::PORTABLE {
             if let Some(package) = self.view.update.offered.clone() {
                 if self.send(if manual {
                     Command::DownloadManual(package)
@@ -1083,7 +1107,7 @@ impl Ui {
             || (self.view.update.failure.is_some() && self.minimized())
             || self.switch.is_some()
             || self.view.update.progress.is_some()
-            || self.view.status != Status::Online
+            || (!crate::net::PORTABLE && self.view.status != Status::Online)
             || self.view.first
             || self.quit
         {
@@ -1163,8 +1187,26 @@ impl Ui {
                 }
             }
             Event::Policy(ticket, reply) => self.receive_policy(ticket, reply),
+            Event::NodeUpgrade(offer) => {
+                if self.view.admin() && self.view.roster.node_updates {
+                    if matches!(&self.view.modal, Some(Modal::ConfirmNodeUpgrade(shown)) if offer.as_ref()!=Some(shown)) {
+                        self.dismiss();
+                        self.note("可用更新已改变，请重新核对");
+                    }
+                    self.view.node_offer = offer;
+                    self.main.targets.clear();
+                }
+            }
+            Event::NodeUpgradeResult(accepted) => {
+                self.note(if accepted { "节点已接受更新，重启后将自动重连" }
+                    else { "未确认节点更新，请重新连接后再试" });
+            }
             Event::Online(r) => {
                 self.view.apply_roster(r);
+                if !self.view.admin() || !self.view.roster.node_updates {
+                    self.view.node_offer = None;
+                    if matches!(self.view.modal, Some(Modal::ConfirmNodeUpgrade(_))) { self.dismiss(); }
+                }
                 if !self.view.admin() {
                     self.dismiss_admin("当前设备已没有管理权限");
                 }
@@ -1216,6 +1258,7 @@ impl Ui {
                 }
             }
             Event::Offline => {
+                self.view.node_offer = None;
                 self.dismiss_admin("节点已断开，重连后请重新核对设置");
                 self.view.connectivity = None;
                 self.view.delays.clear();
@@ -1227,7 +1270,7 @@ impl Ui {
                 if matches!(self.view.modal, Some(Modal::Connect(_) | Modal::Network(_))) {
                     self.dismiss();
                 }
-                if self.view.modal == Some(Modal::Upgrade) {
+                if self.view.modal == Some(Modal::Upgrade) && !crate::net::PORTABLE {
                     self.dismiss();
                 }
             }
@@ -1483,6 +1526,13 @@ impl Ui {
                 self.note(&s);
             }
             Event::Update(pkg) => {
+                if self.view.update.progress.is_some() && crate::net::PORTABLE && !cfg!(test)
+                    && self.view.update.offered.as_ref().is_some_and(|s| s.update.build <= pkg.update.build)
+                {
+                    // Keep the user's in-flight approval bound to that exact release.
+                    // The next check will pick up any newer release.
+                    return;
+                }
                 let previous = self.view.update.offered.as_ref().map(|s| s.update.build);
                 if previous.is_some_and(|id| id > pkg.update.build) {
                     return;
@@ -1498,6 +1548,11 @@ impl Ui {
                 unsafe {
                     SetTimer(self.windows.main, TIMER_INSTALL, 700, None);
                 }
+            }
+            Event::DownloadDeferred => {
+                self.view.update.progress = None;
+                if self.view.modal == Some(Modal::Downloading) { self.dismiss(); }
+                unsafe { SetTimer(self.windows.main, TIMER_INSTALL, 5000, None); }
             }
             Event::Downloading(p) => self.view.update.progress = Some(p),
             Event::Staged(staged, manual) => {

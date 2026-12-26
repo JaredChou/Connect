@@ -6,7 +6,10 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = $PSScriptRoot
 if ($OutputName -in 'build','bin','target','scripts','crates','var') { throw 'Reserved output name' }
-$shared = @('LICENSE','Cargo.lock','README.md','CLIENT.md','SERVER.md','CLI.md','.gitignore','.gitattributes')
+$shared = @('LICENSE','Cargo.lock','README.md','CLIENT.md','SERVER.md','CLI.md','BUILD.md','THIRD-PARTY.md',
+    'docs/images/stream-controls.png','docs/images/stream-quick.png','docs/images/stream-bubbles.png',
+    'docs/images/first-run.png','docs/images/approve-device.png','docs/images/choose-role.png','docs/images/node-settings.png',
+    '.gitignore','.gitattributes')
 $tracked = @{}
 if (Test-Path -LiteralPath (Join-Path $root '.git')) {
     $index=git -C $root ls-files

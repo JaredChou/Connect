@@ -176,6 +176,8 @@ struct Service {
     prefs: Prefs,
     roster: Roster,
     policy_tickets: std::collections::VecDeque<u64>,
+    cached_release: Option<SignedUpdate>,
+    node_offer: Option<SignedUpdate>,
     events: Events,
     commands: mpsc::Receiver<Command>,
     ep: Option<Endpoint>,
@@ -203,6 +205,8 @@ impl Service {
             prefs: Default::default(),
             roster: Default::default(),
             policy_tickets: Default::default(),
+            cached_release: None,
+            node_offer: None,
             ep: None,
             incoming: JoinSet::new(),
             active: None,
@@ -422,6 +426,21 @@ impl Service {
     }
     async fn serve(&mut self) {
         let _watch = network_changes::Watch::open();
+        if net::PORTABLE && !cfg!(test) {
+            let events = self.events.clone();
+            tokio::spawn(async move {
+                // No device identity or node information is attached to a public GET.
+                tokio::time::sleep(Duration::from_secs(8)).await;
+                loop {
+                    let check = connect_link::official::latest(connect_link::official::Asset::Windows).await;
+                    let next = if check.is_err() { 30 * 60 } else { 6 * 3600 };
+                    if let Ok(Some(pkg)) = check && pkg.update.build > build() {
+                        events.send(Event::Update(pkg));
+                    }
+                    tokio::time::sleep(Duration::from_secs(next)).await;
+                }
+            });
+        }
         let mut retry = 0;
         while !self.exit {
             if self.prefs.name.is_empty() || retry > 0 || self.blocked {
@@ -438,6 +457,9 @@ impl Service {
                         Some(Command::Exit)|None=>break,
                         Some(Command::UploadLogs(_))=>{self.events.send(Event::LogUpload(UploadResult::Failed));continue}
                         Some(Command::Policy(p))=>{self.events.send(Event::Policy(p.ticket,None));continue}
+                        Some(Command::ApplyNodeUpgrade { .. })=>{self.events.send(Event::NodeUpgradeResult(false));continue}
+                        Some(Command::Download(pkg)) if net::PORTABLE=>{self.official_download(pkg,false);continue}
+                        Some(Command::DownloadManual(pkg)) if net::PORTABLE=>{self.official_download(pkg,true);continue}
                         Some(Command::Download(_)|Command::DownloadManual(_))=>{self.events.send(Event::UpdateError(UpdateFailure::new(UpdateStage::Fetch)));continue}
                         Some(_)=>{self.alert("正在重新连接节点");continue}
                     },
@@ -607,6 +629,9 @@ impl Service {
     }
     async fn connected(&mut self, wire: &mut Channel) -> Result<()> {
         self.policy_tickets.clear();
+        self.node_offer = None;
+        self.cached_release = None;
+        let mut watching = false;
         let mut ping = interval(Duration::from_secs(15));
         ping.set_missed_tick_behavior(MissedTickBehavior::Skip);
         ping.tick().await;
@@ -658,6 +683,17 @@ impl Service {
                         };
                         tokio::time::timeout_at(p.expires.into(),wire.send(&request)).await??;
                         self.policy_tickets.push_back(p.ticket);
+                    }
+                    Some(Command::ApplyNodeUpgrade { offer, expires })=>{
+                        if !first || !watching || !self.upgrade_admin()
+                            || self.node_offer.as_ref()!=Some(&offer) || Instant::now()>=expires
+                            || self.busy() || self.tunnel.is_some() {
+                            self.events.send(Event::NodeUpgradeResult(false));
+                            continue;
+                        }
+                        self.node_offer = None;
+                        let req = Request::ApplyNodeUpgrade { build:offer.update.build, sha256:offer.update.sha256 };
+                        tokio::time::timeout_at(expires.into(),wire.send(&req)).await??;
                     }
                     Some(Command::Download(pkg))=>{
                         if self.download(wire,pkg,false,first).await? {heard=Instant::now();pending_ping=None;}
@@ -715,7 +751,17 @@ impl Service {
                                 }
                             }
                         }
-                        Notice::List(list)=>{self.configure(list).await?;if !first{pending_ping=Some(Instant::now());wire.send(&Request::Ping).await?;}first=true;}
+                        Notice::List(list)=>{
+                            self.configure(list).await?;
+                            if !first {pending_ping=Some(Instant::now());wire.send(&Request::Ping).await?;}
+                            first=true;
+                            if self.upgrade_admin() && !watching {
+                                timeout(Duration::from_secs(5),wire.send(&Request::WatchNodeUpgrade)).await??;
+                                watching=true;
+                            }
+                        }
+                        Notice::NodeUpgrade{offer}=>self.node_available(offer),
+                        Notice::NodeUpgradeResult{accepted}=>self.node_reply(accepted),
                         Notice::Pong=>{
                             if let Some(t)=pending_ping.take(){self.events.send(Event::NodeRtt((t.elapsed().as_millis()as u32).clamp(1,9999)));}
                             self.report_network();
@@ -730,12 +776,7 @@ impl Service {
                         }
                         Notice::Current=>{},
                         Notice::Policy{current,result}=>self.policy_reply(current,result),
-                        Notice::Update(pkg)=>{
-                            if let Ok(key)=net::update_key() {
-                                if pkg.verify(key,build()).is_ok(){self.events.send(Event::Update(pkg))}
-                                else{self.events.send(Event::UpdateError(UpdateFailure::new(UpdateStage::Offer)))}
-                            }
-                        }
+                        Notice::Update(pkg)=>self.node_package(pkg),
                         Notice::Sending(_)|Notice::Packed(_)|Notice::LogsStored{..}=>anyhow::bail!("unrequested data"),
                     }
                 }
@@ -824,16 +865,14 @@ impl Service {
                     break;
                 }
                 Notice::Pong | Notice::Current | Notice::Diagnose(_) => {}
+                Notice::NodeUpgrade { offer } => self.node_available(offer),
+                Notice::NodeUpgradeResult { accepted } => self.node_reply(accepted),
                 Notice::Policy { current, result } => self.policy_reply(current, result),
                 Notice::List(list) => {
                     self.configure(list).await?;
                     ensure!(self.roster.allowed, "membership ended");
                 }
-                Notice::Update(pkg) => {
-                    if net::update_key().is_ok_and(|key| pkg.verify(key, build()).is_ok()) {
-                        self.events.send(Event::Update(pkg));
-                    }
-                }
+                Notice::Update(pkg) => self.node_package(pkg),
                 _ => anyhow::bail!("log transfer rejected"),
             }
         }
@@ -845,6 +884,52 @@ impl Service {
             },
         )
     }
+    fn upgrade_admin(&self) -> bool {
+        self.roster.admin && self.roster.allowed && self.roster.node_updates && self.key.public() == net::owner()
+    }
+
+    fn node_available(&mut self, candidate: Option<SignedUpdate>) {
+        use connect_link::official::{authenticate, Asset};
+        if !self.upgrade_admin() { return; }
+        self.node_offer = candidate.filter(|p| authenticate(Asset::LinuxNode, p).is_ok());
+        self.events.send(Event::NodeUpgrade(self.node_offer.clone()));
+    }
+
+    fn node_reply(&mut self, accepted: bool) {
+        if self.upgrade_admin() {
+            self.events.send(Event::NodeUpgradeResult(accepted));
+        }
+    }
+
+    fn node_package(&mut self, pkg: SignedUpdate) {
+        if !net::update_key().is_ok_and(|key| pkg.verify(key, build()).is_ok()) {
+            return;
+        }
+        if net::PORTABLE && !cfg!(test) {
+            if connect_link::official::authenticate(connect_link::official::Asset::Windows, &pkg).is_err() {
+                return;
+            }
+            self.cached_release = Some(pkg.clone());
+        }
+        self.events.send(Event::Update(pkg));
+    }
+
+    // Public downloads run outside the presence loop. A failed CDN should not
+    // stop approvals, input, network probes or the pinned directory heartbeat.
+    fn official_download(&mut self, pkg: SignedUpdate, manual: bool) {
+        if !self.can_update(manual) {
+            self.events.send(Event::DownloadDeferred);
+            return;
+        }
+        let events = self.events.clone();
+        tokio::spawn(async move {
+            let result = crate::install::from_release(pkg, &events).await;
+            match result {
+                Ok(staged) => events.send(Event::Staged(staged, manual)),
+                Err(err) => events.send(Event::UpdateError(UpdateFailure::from_err(&err, UpdateStage::Fetch))),
+            }
+        });
+    }
     async fn download(
         &mut self,
         wire: &mut Channel,
@@ -852,19 +937,29 @@ impl Service {
         manual: bool,
         ready: bool,
     ) -> Result<bool> {
+        if net::PORTABLE && !cfg!(test) && self.cached_release.as_ref() != Some(&pkg) {
+            self.official_download(pkg, manual);
+            return Ok(false);
+        }
         if !ready || !self.roster.allowed {
             self.events
                 .send(Event::UpdateError(UpdateFailure::new(UpdateStage::Fetch)));
             return Ok(false);
         }
         if !self.can_update(manual) {
-            self.events.send(Event::Update(pkg));
+            self.events.send(Event::DownloadDeferred);
             return Ok(false);
         }
         // Downloading a manually requested update leaves all mesh workers up.
         // Only the UI's normal shutdown after verification may tear them down.
-        match timeout(Duration::from_secs(145), self.fetch(wire, pkg)).await {
+        match timeout(Duration::from_secs(145), self.fetch(wire, pkg.clone())).await {
             Ok(Ok(Some(staged))) => self.events.send(Event::Staged(staged, manual)),
+            broken if net::PORTABLE && !cfg!(test) => {
+                // Discard the possibly partial transfer. A new login gets a fresh stream.
+                self.cached_release = None;
+                self.official_download(pkg, manual);
+                if !matches!(broken, Ok(Ok(None))) { anyhow::bail!("cache transfer interrupted"); }
+            }
             Ok(Ok(None)) => self
                 .events
                 .send(Event::UpdateError(UpdateFailure::new(UpdateStage::Fetch))),
@@ -904,6 +999,8 @@ impl Service {
                 }
                 Notice::Current | Notice::Warning(_) => return Ok(None),
                 Notice::Pong | Notice::Update(_) | Notice::Diagnose(_) => {}
+                Notice::NodeUpgrade { offer } => self.node_available(offer),
+                Notice::NodeUpgradeResult { accepted } => self.node_reply(accepted),
                 Notice::Policy { current, result } => self.policy_reply(current, result),
                 Notice::List(list) => {
                     self.configure(list).await?;

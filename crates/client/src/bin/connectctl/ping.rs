@@ -19,8 +19,12 @@ use tokio_rustls::TlsConnector;
 use windows_sys::Win32::NetworkManagement::IpHelper::GetBestInterface;
 
 pub fn run() -> (u8, Value) {
-    let Ok(addr) = site::NODE_ADDRESS.parse::<SocketAddrV4>() else {
-        return (7, json!({"error":"profile"}));
+    let Ok(dir) = crate::location::directory() else {
+        return (3, json!({"ok":false,"error":"unknown_location"}));
+    };
+    let site = match site::File::trusted(&dir) {
+        Ok(profile) => profile,
+        Err(e) => return (3, json!({"ok":false,"error":e.code()})),
     };
     let Ok(rt) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -28,7 +32,7 @@ pub fn run() -> (u8, Value) {
     else {
         return (7, json!({"error":"runtime"}));
     };
-    rt.block_on(probe(addr, site::CERT))
+    rt.block_on(probe(site.address, &site.certificate))
 }
 
 fn connector(der: &[u8]) -> Option<TlsConnector> {

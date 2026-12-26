@@ -17,10 +17,26 @@ use rustls::pki_types::CertificateDer;
 use std::{net::SocketAddr, time::Duration};
 use tokio::time::timeout;
 
-include!(concat!(env!("OUT_DIR"),"/node_site.rs"));
+pub use crate::site::PORTABLE;
+static ACTIVE: std::sync::OnceLock<crate::site::Profile> = std::sync::OnceLock::new();
 pub static TCP_RENDEZVOUS: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(RENDEZVOUS_ENABLED);
-pub const NODE_CERT:&[u8]=include_bytes!(concat!(env!("OUT_DIR"),"/node.der"));
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn activate(profile: crate::site::Profile) -> Result<()> {
+    let rendezvous = profile.rendezvous;
+    ensure!(ACTIVE.set(profile).is_ok(), "节点已加载");
+    TCP_RENDEZVOUS.store(rendezvous, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+pub fn profile() -> &'static crate::site::Profile {
+    #[cfg(test)]
+    return ACTIVE.get_or_init(crate::site::fixture);
+    #[cfg(not(test))]
+    ACTIVE.get().expect("node profile checked before startup")
+}
+pub fn certificate() -> &'static [u8] {
+    &profile().certificate
+}
 #[cfg(test)]
 #[path = "net_isolated.rs"]
 pub mod isolated;
@@ -70,21 +86,24 @@ pub fn address() -> SocketAddr {
     if let Some(site) = isolated::SITE.get() {
         return site.addr;
     }
-    NODE_ADDRESS.parse().expect("validated node address")
+    profile().address.into()
 }
 pub fn update_key() -> Result<Id> {
     #[cfg(test)]
     if let Some(site) = isolated::SITE.get() {
         return Ok(site.signer);
     }
-    Ok(Id::from_bytes(&SIGNER.ok_or_else(|| anyhow::anyhow!("本客户端未配置更新签名公钥"))?)?)
+    if PORTABLE {
+        return connect_link::official::key();
+    }
+    profile().signer.ok_or_else(|| anyhow::anyhow!("本客户端未配置更新签名公钥"))
 }
 pub fn owner() -> Id {
     #[cfg(test)]
     if let Some(site) = isolated::SITE.get() {
         return site.owner;
     }
-    Id::from_bytes(&OWNER).expect("validated owner")
+    profile().owner
 }
 pub fn url() -> RelayUrl {
     #[cfg(test)]
@@ -101,7 +120,7 @@ pub async fn login(device: Device, key: &SecretKey, build: u64) -> Result<Channe
     if let Some(site) = isolated::SITE.get() {
         return directory::sign_in(site.addr, &site.cert, device, key, build).await;
     }
-    directory::sign_in(address(), NODE_CERT, device, key, build).await
+    directory::sign_in(address(), certificate(), device, key, build).await
 }
 #[path = "media_cc.rs"]
 pub(crate) mod media_cc;
@@ -142,8 +161,8 @@ pub async fn bind(key: SecretKey, ip: bool) -> Result<Endpoint> {
         }
         return Ok(builder.bind().await?);
     }
-    let relay = RelayConfig::new(url(), DISCOVERY.then(||RelayQuicConfig::new(address().port())));
-    let roots = CaTlsConfig::custom_roots([CertificateDer::from(NODE_CERT.to_vec())]);
+    let relay = RelayConfig::new(url(), profile().discovery.then(||RelayQuicConfig::new(address().port())));
+    let roots = CaTlsConfig::custom_roots([CertificateDer::from(certificate().to_vec())]);
     let config = transport(true);
     let mut builder = Endpoint::builder(presets::Minimal)
         .secret_key(key)

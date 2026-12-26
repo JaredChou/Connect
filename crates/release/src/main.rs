@@ -1,4 +1,5 @@
 
+mod publication;
 use anyhow::{Context, Result, ensure};
 use connect_link::{
     Update,
@@ -8,6 +9,7 @@ use iroh_base::{PublicKey, SecretKey};
 use std::{env, fs, io::{Read, Write}, path::Path};
 const SIGNER: &str = "Connect.Open/windows-signing/v1";
 
+const PUBLISHER: &str = "Connect.Open/JaredChou-Connect-official-releases/v1";
 fn profile_keys(profile: &[u8], owner: &[u8], updates: &[u8]) -> Result<PublicKey> {
     ensure!(profile.len() <= 65536, "oversized client profile");
     let site: serde_json::Value = serde_json::from_slice(profile)?;
@@ -78,6 +80,15 @@ fn main() -> Result<()> {
     let args: Vec<_> = env::args().collect();
     let root = Path::new("build/site");
     match args.get(1).map(String::as_str) {
+        Some("sign-official") => {
+            ensure!(args.len() == 3);
+            publication::bundle(Path::new(&args[2]))?;
+        }
+        Some("publisher-key") => {
+            ensure!(args.len() == 2);
+            let public = load_or_create(PUBLISHER, true)?.public();
+            println!("Publisher public key: {}", hex::encode(public.as_bytes()));
+        }
         Some("init") => {
             fs::create_dir_all(root)?;
             for (filename, target) in [("owner.pub", LOCAL_DEVICE), ("updates.pub", SIGNER)] {
@@ -101,7 +112,7 @@ fn main() -> Result<()> {
             let profile = Path::new(args.get(5).context("client profile required")?);
             sign(root, profile, exe, build, version, || load_or_create(SIGNER, false))?;
         }
-        _ => anyhow::bail!("expected init or sign"),
+        _ => anyhow::bail!("expected init, sign, publisher-key or sign-official"),
     }
     Ok(())
 }

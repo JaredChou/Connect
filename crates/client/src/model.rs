@@ -176,7 +176,7 @@ pub struct PolicyRequest {
     pub change: Option<(NodePolicy, NodePolicy)>,
 }
 pub fn reports_allowed(roster: &Roster) -> bool {
-    (crate::net::REPORTS || cfg!(test)) && roster.accept_reports
+    (crate::net::profile().reports || cfg!(test)) && roster.accept_reports
 }
 pub enum Command {
     Pair(Id, bool),
@@ -185,6 +185,7 @@ pub enum Command {
     Retry,
     Manage(Id, bool),
     Policy(PolicyRequest),
+    ApplyNodeUpgrade { offer: SignedUpdate, expires: Instant },
     Download(SignedUpdate),
     DownloadManual(SignedUpdate),
     UploadLogs(std::path::PathBuf),
@@ -345,6 +346,8 @@ pub enum Event {
     LogScan(u64, Option<bool>),
     LogUpload(UploadResult),
     Policy(u64, Option<(NodePolicy, PolicyResult)>),
+    NodeUpgrade(Option<SignedUpdate>),
+    NodeUpgradeResult(bool),
     Online(Roster),
     Network(&'static str),
     NodeRtt(u32),
@@ -369,6 +372,7 @@ pub enum Event {
     Stats(u64, Metrics),
     Alert(String),
     Update(SignedUpdate),
+    DownloadDeferred,
     Downloading(u8),
     Staged(crate::install::Staged, bool),
     UpdateError(crate::install::UpdateFailure),

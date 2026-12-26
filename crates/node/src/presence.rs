@@ -40,6 +40,7 @@ pub struct Updates {
     pub published: tokio::sync::watch::Receiver<()>,
     pub directory: PathBuf,
     pub signer: Option<Id>,
+    pub node: Arc<crate::upgrade::Manager>,
 }
 impl Updates {
     pub async fn latest(&self) -> Result<Option<SignedUpdate>> {
@@ -193,6 +194,7 @@ async fn run(
     let mut checks = p.observe(build, wire.transport().get_ref().0)?;
     let mut pending: Option<crate::registry::checks::Job> = None;
     let mut published = updates.published.clone();
+    let mut upgrades = updates.node.session();
     published.borrow_and_update();
     let mut announced = false;
     let mut refresh = true;
@@ -202,13 +204,14 @@ async fn run(
     let mut deadline = Instant::now() + Duration::from_secs(65);
     loop {
         if refresh {
-            let Some(list) = reg.list(p) else {
+            let Some(mut list) = reg.list(p) else {
                 let _ = wire
                     .send(&Notice::Warning("这台电脑已被移出或在别处登录".into()))
                     .await;
                 return Ok(());
             };
             let allowed = list.allowed;
+            list.node_updates = allowed && list.admin && updates.node.enabled();
             timeout(Duration::from_secs(6), wire.send(&Notice::List(list))).await??;
             if allowed && !announced {
                 if let Ok(addr) = wire.transport().get_ref().0.peer_addr() {
@@ -224,6 +227,12 @@ async fn run(
         }
         let req: Request = tokio::select! {
             _=tokio::time::sleep_until(deadline)=>anyhow::bail!("presence timeout"),
+            change=upgrades.changed()=>{
+                change?;
+                let message = upgrades.announcement(p)?;
+                timeout(Duration::from_secs(6), wire.send(&message)).await??;
+                continue;
+            },
             release=published.changed()=>{
                 release?;
                 if reg.allowed(p.id)&&reg.list(p).is_some_and(|roster|roster.allowed){
@@ -250,6 +259,14 @@ async fn run(
         deadline = Instant::now() + Duration::from_secs(65);
         p.touch(wire.transport().get_ref().0);
         match req {
+            Request::WatchNodeUpgrade => {
+                let message = upgrades.announcement(p)?;
+                timeout(Duration::from_secs(6), wire.send(&message)).await??;
+            }
+            Request::ApplyNodeUpgrade { build, sha256 } => {
+                let accepted = upgrades.approve(p, &updates.node, build, &sha256)?;
+                timeout(Duration::from_secs(6), wire.send(&Notice::NodeUpgradeResult { accepted })).await??;
+            }
             Request::ReadPolicy | Request::SetPolicy { .. } => {
                 let change=match req {
                     Request::SetPolicy{expected,next}=>Some((expected,next)),

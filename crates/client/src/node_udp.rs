@@ -39,7 +39,7 @@ fn bind(remote: SocketAddr) -> Option<Probe> {
 
 async fn round_trip() -> Option<u32> {
     #[cfg(not(test))]
-    if !net::DISCOVERY {return None;}
+    if !net::profile().discovery {return None;}
     #[cfg(test)]
     let (remote, cert, probe) = {
         let site = net::isolated::SITE.get()?;
@@ -56,7 +56,7 @@ async fn round_trip() -> Option<u32> {
     #[cfg(not(test))]
     let (remote, cert, probe) = {
         let addr = net::address();
-        (addr, net::NODE_CERT, bind(addr)?)
+        (addr, net::certificate(), bind(addr)?)
     };
     observed(&probe.0, remote, cert).await.map(|(_, ms)| ms)
 }
@@ -106,7 +106,7 @@ async fn local_mapping_capability() -> anyhow::Result<()> {
     let local = probe.0.local_addr()?;
     let (mapped, ms) = tokio::time::timeout(
         Duration::from_secs(4),
-        observed(&probe.0, net::address(), net::NODE_CERT),
+        observed(&probe.0, net::address(), net::certificate()),
     )
     .await?
     .ok_or_else(|| anyhow::anyhow!("no discovery"))?;

@@ -1,4 +1,6 @@
 //! Read-only local diagnostics. Keep this a console program separate from the GUI.
+#[path = "../local_file.rs"]
+mod local_file;
 #[allow(dead_code)]
 #[path = "../location.rs"]
 mod location;
@@ -8,17 +10,15 @@ mod ping;
 mod stats;
 
 #[allow(dead_code)]
-mod site {
-    include!(concat!(env!("OUT_DIR"), "/node_site.rs"));
-    pub const CERT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/node.der"));
-}
+#[path = "../site.rs"]
+mod site;
 
 use serde_json::{Value, json};
 use std::{ffi::OsString, io::Write, path::Path, process::ExitCode};
 
 const HELP: &str = "\
 Connect 本地只读诊断
-  connectctl status            检查同目录客户端、数据目录和编译时功能
+  connectctl status            检查同目录客户端、数据目录和节点配置
   connectctl stats             汇总本机最近一次串流记录
   connectctl ping              通过 TLS 1.3 请求配套节点的 /ping
   connectctl doctor --offline  合并本机检查，不联系节点
@@ -61,7 +61,30 @@ fn local(out: &mut Value, with_stats: bool) -> Result<(), &'static str> {
     let dir = exe.parent().ok_or("unknown_location")?;
     let _dir = stats::pin_local(dir).map_err(|_| "client_directory_unavailable")?;
     let data = location::remembered().map_err(|_| "location_unavailable")?;
-    inspect(out, dir, data.as_deref(), with_stats)
+    let local = inspect(out, dir, data.as_deref(), with_stats);
+    let profile = profile_status(out, dir);
+    local.and(profile)
+}
+
+fn profile_status(out: &mut Value, dir: &Path) -> Result<(), &'static str> {
+    let mode = if site::PORTABLE {
+        "portable"
+    } else {
+        "embedded"
+    };
+    let node = &mut out["client"]["profile"];
+    *node = json!({"mode":mode});
+    let profile = site::File::trusted(dir).map_err(|err| {
+        node["state"] = json!(err.code());
+        err.code()
+    })?;
+    *node = json!({
+        "mode": mode, "state": "ready",
+        "discovery": profile.discovery,
+        "reports": profile.reports,
+        "rendezvous": profile.rendezvous,
+    });
+    Ok(())
 }
 
 fn inspect(
@@ -71,14 +94,7 @@ fn inspect(
     with_stats: bool,
 ) -> Result<(), &'static str> {
     let adjacent = stats::regular(&dir.join("Connect.exe"));
-    out["client"] = json!({
-        "adjacent": adjacent,
-        "profile": {
-            "discovery": site::DISCOVERY,
-            "reports": site::REPORTS,
-            "rendezvous": site::RENDEZVOUS_ENABLED
-        }
-    });
+    out["client"] = json!({"adjacent": adjacent});
     if !adjacent {
         return Err("missing_client");
     }
@@ -157,6 +173,8 @@ fn dispatch(
 }
 
 fn main() -> ExitCode {
+    std::hint::black_box(concat!("Connect/cli-x64/build/", env!("CONNECT_BUILD"), "/end"));
+    std::hint::black_box(concat!("Connect/site/", env!("CONNECT_SITE_MODE"), "/end"));
     // Never print panic payloads, OS messages, paths, or user-supplied arguments.
     std::panic::set_hook(Box::new(|_| {}));
     let result = std::panic::catch_unwind(|| {

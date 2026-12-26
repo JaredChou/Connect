@@ -1,4 +1,5 @@
 mod config;
+mod client_cache;
 mod diagnostic_cli;
 #[cfg(test)]
 mod node_tests;
@@ -6,6 +7,7 @@ mod presence;
 mod registry;
 mod reports;
 mod rendezvous;
+mod upgrade;
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use connect_link::{DIRECTORY, Id};
@@ -85,6 +87,10 @@ impl Rates {
 }
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<std::process::ExitCode> {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    std::hint::black_box(connect_link::official::LINUX_MARKER);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    std::hint::black_box(concat!("Connect/node-linux-x64/version/", env!("CARGO_PKG_VERSION"), "/end"));
     let paths = config::Paths::from_env();
     let mut raw = std::env::args_os().skip(1);
     if let Some(cmd) = raw.next()
@@ -99,6 +105,17 @@ async fn main() -> Result<std::process::ExitCode> {
 async fn manage(paths: config::Paths) -> Result<()> {
     let mut args = std::env::args().skip(1);
     let cmd = args.next().unwrap_or_else(|| "serve".into());
+    #[cfg(target_os = "linux")]
+    if matches!(cmd.as_str(), "version" | "update-stage" | "update-image") {
+        return upgrade::manage(&cmd, args).await;
+    }
+    if cmd=="cache-client" {
+        let source = std::path::PathBuf::from(args.next().context("expected a release folder")?);
+        anyhow::ensure!(args.next().is_none() && !paths.settings()?.updates, "use official update mode");
+        client_cache::import(&source,&paths.data.join(client_cache::DIR))?;
+        println!("Verified Windows release cached.");
+        return Ok(());
+    }
     if cmd=="policy" {
         let cfg=paths.settings()?;
         let mut flags=cfg.policy();
@@ -156,6 +173,16 @@ async fn manage(paths: config::Paths) -> Result<()> {
         return Ok(());
     }
     let (published, latest) = tokio::sync::watch::channel(());
+    let manager=upgrade::Manager::start(owner.is_some() && !cfg.public_ip.is_loopback());
+    let (release,release_key) = if cfg.updates {
+        (data.join("release"),signer)
+    } else {
+        let dir=data.join(client_cache::DIR);
+        if manager.enabled() && std::env::var_os("CONNECT_CLIENT_CACHE").as_deref()!=Some("0".as_ref()) {
+            client_cache::run(dir.clone(),published.clone());
+        }
+        (dir,Some(connect_link::official::key()?))
+    };
     #[cfg(unix)]
     {
         let mut hup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
@@ -175,8 +202,9 @@ async fn manage(paths: config::Paths) -> Result<()> {
     let _keep_publisher = published;
     let updates = presence::Updates {
         published: latest,
-        directory: data.join("release"),
-        signer: signer.filter(|_| cfg.updates),
+        directory: release,
+        signer: release_key,
+        node: manager,
     };
     let reports = Some(Arc::new(reports::Reports::new(data.join("reports"))));
     let listener = TcpListener::bind(addr).await.context("bind node TCP")?;

@@ -10,7 +10,7 @@ async fn disabled_or_wrong_signer_cannot_offer_updates() {
     let pkg = Update::for_binary(42, "1.0".into(), body).sign(&key).unwrap();
     fs::write(tmp.path().join("Connect.json"), serde_json::to_vec(&pkg).unwrap()).unwrap();
     let mut releases = Updates { published: tokio::sync::watch::channel(()).1,
-        directory: tmp.path().into(), signer: None };
+        directory: tmp.path().into(), signer: None, node: crate::upgrade::Manager::start(false) };
     assert!(releases.latest().await.unwrap().is_none());
     releases.signer = Some(SecretKey::generate().public());
     assert!(releases.latest().await.is_err());

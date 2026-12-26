@@ -60,10 +60,14 @@ pub struct Presence {
     pub(crate) registry: Arc<Registry>,
 }
 impl Presence {
+    pub fn administrator<T>(&self, commit: impl FnOnce() -> Result<T>) -> Result<T> {
+        ensure!(Some(self.id) == self.registry.owner, "administrator required");
+        self.authorized(commit)
+    }
+
     pub fn manage(&self, change: Option<(connect_link::NodePolicy,connect_link::NodePolicy)>) -> Result<connect_link::Notice> {
         use connect_link::{Notice,PolicyResult as Status};
-        ensure!(Some(self.id)==self.registry.owner,"administrator required");
-        self.authorized(||{
+        self.administrator(||{
             let r=&self.registry;
             let mut current=r.policy.write().unwrap_or_else(|e|e.into_inner());
             let result=if let Some((expected,next))=change {

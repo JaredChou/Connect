@@ -54,7 +54,7 @@ async fn contact(key:&SecretKey, peer:connect_link::Id, round:[u8;32], lane:u8, 
         (site.addr,site.cert.as_slice())
     };
     #[cfg(not(test))]
-    let (node,cert)=(net::address(),net::NODE_CERT);
+    let (node,cert)=(net::address(),net::certificate());
     let socket=bound(source()?)?.connect(node).await?;
     socket.set_nodelay(true)?;
     let local=socket.local_addr()?;

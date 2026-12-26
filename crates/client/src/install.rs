@@ -352,6 +352,24 @@ fn persist_new(path: TempPath, exe: &Path) -> io::Result<()> {
     })
 }
 fn launch(exe: &Path, arg: &str) -> Result<()> {
+    if net::PORTABLE {
+        let mut probe = Process::new(exe);
+        probe.arg("--check-update-profile").current_dir(exe.parent().context("程序位置无效")?);
+        let mut child = retry_file(|| probe.spawn())?;
+        let start = std::time::Instant::now();
+        loop {
+            if let Some(status) = child.try_wait()? {
+                ensure!(status.success(), "新版无法读取当前节点或身份");
+                break;
+            }
+            if start.elapsed() >= Duration::from_secs(7) {
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!("新版启动检查超时");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
     let mut cmd = Process::new(exe);
     cmd.arg(arg)
         .current_dir(exe.parent().context("程序位置无效")?);
@@ -362,6 +380,24 @@ fn launch(exe: &Path, arg: &str) -> Result<()> {
     }
     Ok(())
 }
+pub async fn from_release(package: SignedUpdate, events: &Events) -> Result<Staged> {
+    use connect_link::official::{self, Asset};
+    ensure!(net::PORTABLE);
+    official::verify(Asset::Windows, &package).context(UpdateStage::Offer)?;
+    package.verify(official::key()?, build()).context(UpdateStage::Offer)?;
+    let (archive, bytes) = official::windows_archive(&package, |p| {
+        events.send(Event::Downloading(p));
+    }).await.context(UpdateStage::Fetch)?;
+    tokio::task::spawn_blocking(move || {
+        let mut file = Download::begin(package, archive)?;
+        for chunk in bytes.chunks(connect_link::CHUNK) {
+            file.accept(chunk).context(UpdateStage::Stage)?;
+        }
+        drop(bytes);
+        file.finish()
+    }).await.context(UpdateStage::Unpack)?
+}
+
 pub struct Download {
     package: SignedUpdate,
     archive: SignedUpdate,
@@ -457,6 +493,11 @@ pub struct Staged {
 impl Staged {
     pub fn apply(self, idle: bool) -> Result<()> {
         let exe = std::env::current_exe()?;
+        if net::PORTABLE {
+            crate::site_start::check_restart().context(UpdateStage::Verify)?;
+            connect_link::official::verify(connect_link::official::Asset::Windows, &self.package)
+                .context(UpdateStage::Verify)?;
+        }
         self.apply_at(&exe, idle, net::update_key()?, launch)
     }
     fn apply_at(

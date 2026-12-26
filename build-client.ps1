@@ -2,25 +2,40 @@
 param(
     [ValidateSet('Init','Build','Test','Sign')][string]$Action='Build',
     [ValidateRange(1,2147483647)][int]$Build=1,
-    [string]$Version=''
+    [string]$Version='',
+    [switch]$Portable
 )
 $ErrorActionPreference = 'Stop'
 $previous = Get-Location
-$before = @($env:CONNECT_BUILD,$env:CMAKE_TOOLCHAIN_FILE,$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS,$env:CARGO_TARGET_DIR,$env:TEMP,$env:TMP)
+$beforePortable = $env:CONNECT_PORTABLE
+$savedBuildEnv = @($env:CONNECT_BUILD,$env:CMAKE_TOOLCHAIN_FILE,$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS,$env:CARGO_TARGET_DIR,$env:TEMP,$env:TMP)
 try {
     . "$PSScriptRoot\scripts\env.ps1"
+    if (!(Get-Command cmake.exe -ErrorAction SilentlyContinue) -or
+        !(Get-Command ninja.exe -ErrorAction SilentlyContinue)) {
+        . "$PSScriptRoot\scripts\compiler.ps1"
+    }
+    if ($Portable) { $env:CONNECT_PORTABLE='1' }
     if ($Action -eq 'Init') {
         cargo run --locked -p connect-release -- init
         if ($LASTEXITCODE) { throw 'Failed to initialize Windows credentials' }
         return
     }
-    if (!$env:CONNECT_PROFILE) {
+    if ($env:CONNECT_PORTABLE -eq '1') {
+        $profileFile=$null
+    } elseif (!$env:CONNECT_PROFILE) {
         $profileFile=Join-Path $workspace 'build\site\client.json'
     } else {
         $profileFile=$env:CONNECT_PROFILE
         if (![IO.Path]::IsPathRooted($profileFile)) { throw 'CONNECT_PROFILE must be an absolute path' }
     }
-    if (!(Test-Path -LiteralPath $profileFile -PathType Leaf)) { throw 'Export client.json from your node first' }
+    if ($env:CONNECT_PORTABLE -ne '1' -and $env:CONNECT_PROFILE -and
+        !(Test-Path -LiteralPath $profileFile -PathType Leaf)) {
+        throw 'CONNECT_PROFILE must be a valid file'
+    }
+    if ($Action -eq 'Sign' -and (!$profileFile -or !(Test-Path -LiteralPath $profileFile -PathType Leaf))) {
+        throw 'A self-signed node update requires an embedded client.json and cannot be portable'
+    }
     $env:CONNECT_BUILD="$Build"
     $test=$Action -eq 'Test'
     $prefix=if ($test) {'build\media\prefix'} else {'build\static-media\prefix'}
@@ -54,13 +69,14 @@ try {
     }
     if ($Action -eq 'Sign') {
         if (!$Version) { $Version="0.1.$Build" }
-        $env:CMAKE_TOOLCHAIN_FILE=$before[1]
-        $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=$before[2]
+        $env:CMAKE_TOOLCHAIN_FILE=$savedBuildEnv[1]
+        $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=$savedBuildEnv[2]
         cargo run --locked -p connect-release -- sign (Join-Path $destination 'Connect.exe') $Build $Version $profileFile
         if ($LASTEXITCODE) { throw 'Update signing failed' }
     }
     Write-Output "Build $Build ready in $destination"
 } finally {
-    $env:CONNECT_BUILD,$env:CMAKE_TOOLCHAIN_FILE,$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS,$env:CARGO_TARGET_DIR,$env:TEMP,$env:TMP=$before
+    $env:CONNECT_PORTABLE=$beforePortable
+    $env:CONNECT_BUILD,$env:CMAKE_TOOLCHAIN_FILE,$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS,$env:CARGO_TARGET_DIR,$env:TEMP,$env:TMP=$savedBuildEnv
     Set-Location -LiteralPath $previous.Path
 }

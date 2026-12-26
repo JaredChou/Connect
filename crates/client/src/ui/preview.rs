@@ -140,6 +140,8 @@ fn preview_members() -> Result<()> {
     let mut v = View::new(Prefs::default(), id(1));
     v.first = false;
     v.me = peer(1, "本机", "STUDIO");
+    // Preview images may be published. Never render the current working directory.
+    v.path = None;
     v.prefs.name = v.me.name.clone();
     v.status = Status::Online;
     v.roster.admin = true;

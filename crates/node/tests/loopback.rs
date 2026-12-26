@@ -62,7 +62,20 @@ async fn real_tls_admit_revoke_and_shutdown() {
     assert!(cmd().arg("health").status().unwrap().success());
     let device = |key: &SecretKey| Device { id: key.public(), name: "test".into(), computer: "test".into() };
     let mut a = sign_in(addr, &cert, device(&owner), &owner, 41).await.unwrap();
-    assert!(roster(&mut a, |_| true).await.admin);
+    let first = roster(&mut a, |_| true).await;
+    assert!(first.admin && !first.node_updates);
+    a.send(&Request::WatchNodeUpgrade).await.unwrap();
+    timeout(Duration::from_secs(3), async {
+        loop {
+            if let Notice::NodeUpgrade { offer } = a.recv::<Notice>().await.unwrap() {
+                assert!(offer.is_none());
+                break;
+            }
+        }
+    }).await.unwrap();
+    a.send(&Request::ApplyNodeUpgrade { build: 9, sha256: "f".repeat(64) }).await.unwrap();
+    assert!(matches!(timeout(Duration::from_secs(3), a.recv()).await.unwrap().unwrap(),
+        Notice::NodeUpgradeResult { accepted: false }));
     let base=policy(&mut a,Request::ReadPolicy,PolicyResult::Read).await;
     let disabled=NodePolicy{allow_join:false,relay:false,rendezvous:false,..base};
     assert_eq!(policy(&mut a,Request::SetPolicy{expected:base,next:disabled},PolicyResult::Applied).await,disabled);
@@ -95,6 +108,12 @@ async fn real_tls_admit_revoke_and_shutdown() {
     roster(&mut a, |r| r.pending.len() == 1).await;
     a.send(&Request::Admit(guest.public())).await.unwrap();
     assert!(roster(&mut b, |r| r.allowed).await.valid_leases(guest.public()));
+    b.send(&Request::WatchNodeUpgrade).await.unwrap();
+    timeout(Duration::from_secs(3),async{
+       while let Ok(n)=b.recv::<Notice>().await { assert!(!matches!(n,Notice::NodeUpgrade{..})); }
+    }).await.unwrap();
+    let mut b=sign_in(addr,&cert,device(&guest),&guest,41).await.unwrap();
+    assert!(roster(&mut b,|r|r.allowed).await.valid_leases(guest.public()));
     b.send(&Request::SetPolicy{expected:base,next:disabled}).await.unwrap();
     timeout(Duration::from_secs(3),async{
        while let Ok(n)=b.recv::<Notice>().await { assert!(!matches!(n,Notice::Policy{..})); }

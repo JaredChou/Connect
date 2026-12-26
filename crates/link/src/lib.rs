@@ -12,6 +12,7 @@ pub mod directory;
 #[cfg(windows)]
 pub mod identity;
 pub mod reports;
+pub mod official;
 
 pub const DIRECTORY: &[u8] = b"connect-presence/1";
 pub const SESSION: &[u8] = b"connect-session/1";
@@ -108,6 +109,9 @@ impl SignIn {
 pub struct Roster {
     pub allowed: bool,
     pub admin: bool,
+    /// Only the node owner may subscribe, and only for a managed installation.
+    #[serde(default)]
+    pub node_updates: bool,
     #[serde(default)]
     pub accept_reports: bool,
     #[serde(default)]
@@ -299,6 +303,10 @@ pub struct CheckResult {
 pub enum Request {
     ReadPolicy,
     SetPolicy { expected: NodePolicy, next: NodePolicy },
+    /// Explicit subscription keeps older clients from receiving unknown variants.
+    WatchNodeUpgrade,
+    /// Approve only the exact, locally staged, verified node image we were shown.
+    ApplyNodeUpgrade { build: u64, sha256: String },
     Pair(Id, bool),
     Ping,
     CheckAck(u64),
@@ -314,6 +322,8 @@ pub enum Request {
 #[derive(Serialize, Deserialize, Clone)]
 pub enum Notice {
     Policy { current: NodePolicy, result: PolicyResult },
+    NodeUpgrade { offer: Option<SignedUpdate> },
+    NodeUpgradeResult { accepted: bool },
     Diagnose(Check),
     List(Roster),
     Update(SignedUpdate),

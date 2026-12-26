@@ -300,7 +300,7 @@ pub async fn serve(reg: Arc<Registry>, dir: std::path::PathBuf) -> Result<()> {
     });
     Ok(())
 }
-#[cfg(debug_assertions)]
+#[cfg(all(windows, debug_assertions))]
 pub async fn serve_fixture(reg: Arc<Registry>, dir: &std::path::Path) -> Result<()> {
 
     let l = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;

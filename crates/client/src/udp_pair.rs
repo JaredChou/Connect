@@ -72,7 +72,7 @@ impl Local {
             let ip = four?;
             let ep = socket((ip, 0).into()).ok()?;
             #[cfg(not(test))]
-            let (node, cert) = (net::address(), net::NODE_CERT);
+            let (node, cert) = (net::address(), net::certificate());
             #[cfg(test)]
             let (node, cert) = {
                 let site = net::isolated::SITE.get()?;
