@@ -3,8 +3,8 @@
 101 ICON "assets/connect.ico"
 1 RT_MANIFEST "assets/connect.manifest"
 1 VERSIONINFO
-FILEVERSION 0,1,1,0
-PRODUCTVERSION 0,1,1,0
+FILEVERSION 0,1,2,0
+PRODUCTVERSION 0,1,2,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0
 FILEOS 0x40004L
@@ -17,8 +17,8 @@ BEGIN
   BEGIN
     VALUE "FileDescription", "Connect 私人串流\0"
     VALUE "ProductName", "Connect\0"
-    VALUE "FileVersion", "0.1.1\0"
-    VALUE "ProductVersion", "0.1.1\0"
+    VALUE "FileVersion", "0.1.2\0"
+    VALUE "ProductVersion", "0.1.2\0"
     VALUE "InternalName", "Connect\0"
     VALUE "OriginalFilename", "Connect.exe\0"
   END

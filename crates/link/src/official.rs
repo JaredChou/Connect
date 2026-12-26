@@ -12,7 +12,7 @@ macro_rules! public_build {
             concat!("Connect/node-linux-x64/build/", stringify!($number), "/end");
     };
 }
-public_build!(2);
+public_build!(3);
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const PUBLISHER: &str = "ce4d54aaa13f8a4e6c1fd4ef963992390753fd88a399d1bbf396ea95f0638943";
 const REPO: &str = "https://github.com/JaredChou/Connect/releases";

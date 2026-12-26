@@ -221,7 +221,7 @@ bash start.sh update ~/Connect-Update.zip
 - 管理脚本运行的公网节点会定期下载一份经验证的 Windows 压缩包，缓存到 `var/data/windows-cache`。只有获准的客户端能取包。用 `CONNECT_CLIENT_CACHE=0 bash start.sh start` 仅停客户端自动缓存。
 - 服务器访问不了 GitHub 时，可在 Windows 下载 [Connect-Update.zip](https://github.com/JaredChou/Connect/releases/latest/download/Connect-Update.zip)，用 `scp -P $port .\Connect-Update.zip "${server}:"` 上传。登录服务器，执行 `cd ~/Connect`，再执行 `bash start.sh cache-client ~/Connect-Update.zip`。看到 `Verified Windows release cached.` 即已完成 Windows 缓存，无需重启。
 - 可为自建 HTTPS 备用站设置 `CONNECT_UPDATE_MIRROR`。例如启动前执行 `export CONNECT_UPDATE_MIRROR=https://mirror.example.org/connect`，把示例换成自己的地址。Windows 可在当前 PowerShell 里执行 `$env:CONNECT_UPDATE_MIRROR='https://mirror.example.org/connect'` 后从该窗口启动客户端。GitHub 获取失败才尝试备用地址。没有可用镜像就不设置。
-- 备用站沿用 [GitHub Release 下载链接](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases) 的布局。每版只需放一份 `download/v0.1.1/Connect-Update.zip`，把版本号换成实际值。然后让 `latest/download/Connect-Update.zip` 指向最新版。要求 HTTPS、同源、无账号或查询参数，建议支持 HTTP Range。仅供本人私下使用，不能对公众再分发。
+- 备用站沿用 [GitHub Release 下载链接](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases) 的布局。每版只需放一份 `download/v0.1.2/Connect-Update.zip`，把版本号换成实际值。然后让 `latest/download/Connect-Update.zip` 指向最新版。要求 HTTPS、同源、无账号或查询参数，建议支持 HTTP Range。仅供本人私下使用，不能对公众再分发。
 
 ## 排查与备份
 

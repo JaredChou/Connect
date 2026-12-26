@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Init','Build','Test','Sign')][string]$Action='Build',
-    [ValidateRange(1,2147483647)][int]$Build=2,
+    [ValidateRange(1,2147483647)][int]$Build=3,
     [string]$Version='',
     [switch]$Portable
 )
@@ -68,7 +68,11 @@ try {
         Copy-Item -LiteralPath (Join-Path $release $file) -Destination $destination -Force
     }
     if ($Action -eq 'Sign') {
-        if (!$Version) { $Version="0.1.$Build" }
+        if (!$Version) {
+            $manifest = Get-Content -Raw -LiteralPath 'Cargo.toml'
+            $Version = [regex]::Match($manifest, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+            if (!$Version) { throw 'Workspace version missing' }
+        }
         $env:CMAKE_TOOLCHAIN_FILE=$savedBuildEnv[1]
         $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=$savedBuildEnv[2]
         cargo run --locked -p connect-release -- sign (Join-Path $destination 'Connect.exe') $Build $Version $profileFile

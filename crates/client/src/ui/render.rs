@@ -269,6 +269,13 @@ impl Paint<'_> {
             c.text(Box2(L + 40, 10, 180, 42), "Connect", 22, true, INK);
             self.theme_buttons(L + 143, 15);
             let r = Box2(w - 200, 13, 84, 36);
+            c.right(
+                Box2(r.0 - 112, r.1, 100, r.3),
+                concat!("v", env!("CARGO_PKG_VERSION")),
+                13,
+                false,
+                FADE,
+            );
             let over = self.hit(r, Tap::Go(Page::Settings));
             if over {
                 c.round(r, 10, SOFT);

@@ -483,7 +483,7 @@ dependencies = [
 
 [[package]]
 name = "connect-client"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -531,7 +531,7 @@ dependencies = [
 
 [[package]]
 name = "connect-interface"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "tokio",
  "windows-sys 0.61.2",
@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "connect-link"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -563,7 +563,7 @@ dependencies = [
 
 [[package]]
 name = "connect-node"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "connect-release"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "connect-link",
