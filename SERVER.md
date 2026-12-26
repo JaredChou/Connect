@@ -23,15 +23,14 @@ Windows 端通常不需要在路由器上手动开入站端口。云安全组和
 
 以下用 `192.0.2.10` 和 `ubuntu` 示范。**前者是文档保留地址，必须换成服务器的公网 IPv4。后者要换成你的普通登录用户名。** 命令分 Windows 和 Linux 两种环境，在提示的位置操作。不要把密码或私钥粘贴进命令、聊天或 GitHub。
 
-### 1　Windows 管理电脑准备三个文件
+### 1　Windows 管理电脑准备节点包和管理员公钥
 
 1. 下载 [Windows 免安装包](https://github.com/JaredChou/Connect/releases/latest/download/Connect-Windows-x64.zip)，全部解压。双击里面的 `Connect.exe`，首次询问是否生成管理员公钥时选「是」。程序旁会多出 `owner.pub`。
-2. 下载 [Linux 节点包](https://github.com/JaredChou/Connect/releases/latest/download/Connect-Linux-x86_64.tar.gz) 与 [SHA256SUMS](https://github.com/JaredChou/Connect/releases/latest/download/SHA256SUMS)，都放在 `owner.pub` 旁。不要在 Windows 解压 Linux 包。节点包和校验表应来自同一版 Release。
-3. 在这个文件夹的地址栏输入 `powershell` 并回车。检查包的摘要和公钥长度。校验表里的 Linux 文件那一行应与本地算出的摘要一致，字母大小写无关。公钥应为 32 字节。
+2. 下载 [Linux 节点包](https://github.com/JaredChou/Connect/releases/latest/download/Connect-Linux-x86_64.tar.gz)，放在 `owner.pub` 旁。不要在 Windows 解压 Linux 包。打开 [最新发行页](https://github.com/JaredChou/Connect/releases/latest) 找到 Linux 包的 SHA-256 校验值。首次搭建不需要下载 `Connect-Update.zip`。
+3. 在这个文件夹的地址栏输入 `powershell` 并回车。检查包的摘要和公钥长度。发行页列出的 Linux 文件摘要应与本地算出的摘要一致，字母大小写无关。公钥应为 32 字节。
 
 ```powershell
 Get-FileHash .\Connect-Linux-x86_64.tar.gz -Algorithm SHA256
-Select-String -Path .\SHA256SUMS -Pattern 'Connect-Linux-x86_64.tar.gz'
 (Get-Item .\owner.pub).Length
 Get-Command ssh, scp
 ```
@@ -74,10 +73,10 @@ install -m 600 -o connectuser -g connectuser /root/connect_admin.pub /home/conne
 
 </details>
 
-回到刚才的 Windows PowerShell，再执行下列两行。第一行把三个文件传到普通用户的家目录，第二行进入服务器。
+回到刚才的 Windows PowerShell，再执行下列两行。第一行把两个文件传到普通用户的家目录，第二行进入服务器。
 
 ```powershell
-scp -P $port .\Connect-Linux-x86_64.tar.gz .\SHA256SUMS .\owner.pub "${server}:"
+scp -P $port .\Connect-Linux-x86_64.tar.gz .\owner.pub "${server}:"
 ssh -p $port $server
 ```
 
@@ -88,10 +87,10 @@ ssh -p $port $server
 ```bash
 cd ~
 umask 077
-grep '  Connect-Linux-x86_64.tar.gz$' SHA256SUMS | sha256sum -c -
+sha256sum Connect-Linux-x86_64.tar.gz
 ```
 
-看到 `OK` 才继续。**执行下一组命令前，先把最后一行的示例地址换成服务器的公网 IPv4。**如果目录已经存在、校验失败或缺少命令，请先停下排查。Ubuntu 最小系统缺工具时，可请系统管理员安装 `tar gzip coreutils util-linux ca-certificates`。
+两次算出的摘要相同才继续。**执行下一组命令前，先把最后一行的示例地址换成服务器的公网 IPv4。**如果目录已经存在、校验失败或缺少命令，请先停下排查。Ubuntu 最小系统缺工具时，可请系统管理员安装 `tar gzip coreutils util-linux ca-certificates`。
 
 ```bash
 test ! -e Connect && tar -xzf Connect-Linux-x86_64.tar.gz
@@ -190,12 +189,11 @@ nano var/config/node.json
 
 只替换 `bin/connect-node`。服务短暂离线，不重启 Linux 系统。启动前检查版本和配置，启动后检查健康响应，失败会尝试恢复旧程序。重连后可用 `bash start.sh status` 和 `bash start.sh version` 核实。自动检查需目录、脚本、二进制归普通运行用户所有，不能对其他用户开放写权限。用 `CONNECT_AUTO_UPDATE=0 bash start.sh start` 可在本次启动关闭节点及客户端缓存的后台查询。
 
-**手动更新完整包**　从同一版下载新的 Linux 包与 SHA256SUMS，核对后上传到家目录。先停服务，完整保留旧目录。下面的 `Connect.previous` 必须尚不存在，执行过程中每一步成功才继续。
+**手动更新完整包**　v0.1.0 的 Linux 节点需要先这样更新一次，之后能直接读取合并更新包。下载新 Linux 包，上传到家目录。执行 `cd ~ && sha256sum Connect-Linux-x86_64.tar.gz`，核对对应发行页上的 SHA-256。确认一致后，再按下面的命令停服并保留旧目录。`Connect.previous` 必须尚不存在。
 
 ```bash
 cd ~
 test ! -e Connect.previous &&
-  grep '  Connect-Linux-x86_64.tar.gz$' SHA256SUMS | sha256sum -c - &&
   bash Connect/start.sh stop &&
   mv -T Connect Connect.previous &&
   tar -xzf Connect-Linux-x86_64.tar.gz &&
@@ -208,14 +206,22 @@ test ! -e Connect.previous &&
 
 以上适用于默认 `var` 位置。备份含私钥，不可对外提供。若新版异常，请先停止新版，在原来的 `~/Connect.previous` 中检查配置并启动旧版，避免两个进程争用同一端口。使用自定义目录时请保持环境变量一致。
 
+**离线升级**　从 v0.1.1 起，也可以将官方 `Connect-Update.zip` 传到家目录。按以下命令先校验再确认。和联网更新一样，只有在提示时输入 `YES` 才会重启节点服务。操作前先确认没有正在走中继的串流。
+
+```bash
+cd ~/Connect
+bash start.sh update-check ~/Connect-Update.zip
+bash start.sh update ~/Connect-Update.zip
+```
+
 ## 缓存与镜像
 
 公开发行版默认保留 `node.json` 的 `"updates": false`。这个字段开启的是**自己编译、自己签名**的私有更新通道，公开版不会接受该公钥。普通安装不需要生成 `updates.pub`。
 
 - 管理脚本运行的公网节点会定期下载一份经验证的 Windows 压缩包，缓存到 `var/data/windows-cache`。只有获准的客户端能取包。用 `CONNECT_CLIENT_CACHE=0 bash start.sh start` 仅停客户端自动缓存。
-- 如果服务器也无法访问 GitHub，在能访问的电脑上从[同一个 Release](https://github.com/JaredChou/Connect/releases)下载 `Connect.json`、`Connect.xz.json`、`Connect.xz`，通过 scp 放进服务器普通用户的 `~/connect-cache` 文件夹。进入 `~/Connect` 执行 `bash start.sh cache-client ~/connect-cache`。看到 `Verified Windows release cached.` 即成功，无需重启。不要将 `Connect.json` 当成节点配置 `client.json`。
+- 服务器访问不了 GitHub 时，可在 Windows 下载 [Connect-Update.zip](https://github.com/JaredChou/Connect/releases/latest/download/Connect-Update.zip)，用 `scp -P $port .\Connect-Update.zip "${server}:"` 上传。登录服务器，执行 `cd ~/Connect`，再执行 `bash start.sh cache-client ~/Connect-Update.zip`。看到 `Verified Windows release cached.` 即已完成 Windows 缓存，无需重启。
 - 可为自建 HTTPS 备用站设置 `CONNECT_UPDATE_MIRROR`。例如启动前执行 `export CONNECT_UPDATE_MIRROR=https://mirror.example.org/connect`，把示例换成自己的地址。Windows 可在当前 PowerShell 里执行 `$env:CONNECT_UPDATE_MIRROR='https://mirror.example.org/connect'` 后从该窗口启动客户端。GitHub 获取失败才尝试备用地址。没有可用镜像就不设置。
-- 目录布局与 [GitHub Release 下载链接](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases) 一致。根目录下 `latest/download/` 放 `Connect.json` 和 `connect-node.json`，`download/v0.1.0/` 放同版 `Connect.xz.json`、`Connect.xz`、`connect-node`。使用实际版本号。要求 HTTPS、同源、无账号或查询参数。先上传版本文件，最后切换最新清单。仅供本人私下使用，不能对公众再分发。
+- 备用站沿用 [GitHub Release 下载链接](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases) 的布局。每版只需放一份 `download/v0.1.1/Connect-Update.zip`，把版本号换成实际值。然后让 `latest/download/Connect-Update.zip` 指向最新版。要求 HTTPS、同源、无账号或查询参数，建议支持 HTTP Range。仅供本人私下使用，不能对公众再分发。
 
 ## 排查与备份
 

@@ -83,6 +83,29 @@ pub(super) fn bundle(dir: &Path) -> Result<()> {
         }
         out.push((asset.manifest(), serde_json::to_vec(&signed)?));
     }
+    let get = |name: &str| -> Result<&[u8]> {
+        out.iter()
+            .find(|(f, _)| *f == name)
+            .map(|(_, data)| data.as_slice())
+            .ok_or_else(|| anyhow::anyhow!("missing signed file"))
+    };
+    let node = inputs.iter().find(|row| row.0 == Asset::LinuxNode).unwrap();
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    std::io::Write::write_all(&mut gz, &node.1)?;
+    let compressed = gz.finish()?;
+    let gzip = official::sign(
+        Asset::LinuxGzip,
+        Update::for_binary(BUILD, VERSION.into(), &compressed),
+        &key,
+    )?;
+    let index = official::bundle::Index {
+        windows: serde_json::from_slice(get("Connect.json")?)?,
+        xz: serde_json::from_slice(get("Connect.xz.json")?)?,
+        node: serde_json::from_slice(get("connect-node.json")?)?,
+        gzip,
+    };
+    out.push(("index.json", index.encode()?));
+    out.push(("connect-node.gz", compressed));
     for (asset, bytes) in inputs {
         ensure!(
             fs::read(dir.join(asset.name()))? == bytes,

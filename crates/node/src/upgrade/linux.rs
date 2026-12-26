@@ -190,8 +190,20 @@ pub async fn manage(cmd: &str, mut args: impl Iterator<Item = String>) -> Result
     }
     let script = installation()?;
     if cmd == "update-stage" {
+        let local = args.next();
         ensure!(args.next().is_none());
-        if let Some(m) = prepare(&script).await? {
+        let prepared = if let Some(path) = local {
+            let (offer, _, bytes) = official::bundle::local(Path::new(&path), LinuxNode)?;
+            if offer.update.build <= official::BUILD {
+                return Ok(());
+            }
+            official::verify(LinuxNode, &offer)?;
+            store(&cache(&script)?, &offer, &bytes)?;
+            Some(offer)
+        } else {
+            prepare(&script).await?
+        };
+        if let Some(m) = prepared {
             println!(
                 "{} {} {}",
                 m.update.build, m.update.version, m.update.sha256

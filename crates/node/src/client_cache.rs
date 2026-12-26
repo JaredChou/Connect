@@ -84,6 +84,10 @@ fn save(
 }
 
 pub fn import(source: &Path, dir: &Path) -> Result<()> {
+    if source.symlink_metadata()?.is_file() {
+        let (offer, packed, bytes) = official::bundle::local(source, Windows)?;
+        return save(dir, &offer, &packed, &bytes, official::key()?);
+    }
     let offer = meta(source, "Connect.json")?;
     official::authenticate(Windows, &offer)?;
     let packed = meta(source, "Connect.xz.json")?;

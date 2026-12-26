@@ -14,9 +14,9 @@ die() { printf 'Connect: %s\n' "$*" >&2; exit 1; }
 usage() {
     echo 'bash start.sh [start|run|init|restart] [public IPv4]'
     echo 'bash start.sh stop|status|check|export|notify|reload|logs|build|test'
-    echo 'bash start.sh cache-client <folder with the three signed Windows update files>'
+    echo 'bash start.sh cache-client <Connect-Update.zip or folder with the three signed Windows update files>'
     echo 'bash start.sh policy [allow_join|relay|reports|rendezvous on|off]'
-    echo 'bash start.sh version | update-check | update  (requires YES before a node restart)'
+    echo 'bash start.sh version | update-check [Connect-Update.zip] | update [Connect-Update.zip] (YES to restart)'
     echo 'bash start.sh devices | diagnose <device1> <device2>  (enable diagnostics and restart first)'
 }
 cmd=${1:-start}
@@ -27,7 +27,8 @@ case "$cmd" in
     cache-client) (( $# == 1 )) || die "expected update folder" ;;
     policy) (( $# == 0 || $# == 2 )) || die 'policy accepts 0 or 2 arguments' ;;
     devices|diagnose) ;; # The binary validates both argument count and device numbers.
-    stop|status|check|export|notify|reload|logs|build|test|version|update-check|update) (( $# == 0 )) || die 'unexpected argument' ;;
+    update-check|update) (( $# <= 1 )) || die 'optional local update ZIP expected' ;;
+    stop|status|check|export|notify|reload|logs|build|test|version) (( $# == 0 )) || die 'unexpected argument' ;;
     __apply) (( $# == 2 )) || die 'invalid update approval' ;;
     *) usage >&2; exit 2 ;;
 esac
@@ -163,7 +164,11 @@ node_update() {
     if [[ $cmd == update ]]; then
         [[ -t 0 ]] || die 'open a terminal to confirm the node restart, or use update-check'
     fi
-    output=$("$bin" update-stage)
+    if (( $# )); then
+        output=$("$bin" update-stage "$1")
+    else
+        output=$("$bin" update-stage)
+    fi
     if [[ -z $output ]]; then echo 'No newer node release.'; return; fi
     read -r build version sha <<<"$output"
     echo "Verified node release $version (build $build)."
@@ -185,7 +190,7 @@ case "$cmd" in
     init) init "$@" ;;
     start) start "$@" ;;
     run) init "$@"; unset CONNECT_MANAGED; exec 9>&-; exec "$bin" serve ;;
-    update-check|update) node_update ;;
+    update-check|update) node_update "$@" ;;
     __apply) switch_node "$@" ;;
     cache-client) "$bin" cache-client "$1"; if running; then kill -HUP "$pid"; fi ;;
     check) ready; "$bin" check ;;

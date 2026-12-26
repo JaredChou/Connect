@@ -9,10 +9,10 @@
 ```powershell
 git clone https://github.com/JaredChou/Connect.git
 Set-Location Connect
-.\build-client.ps1 -Action Build -Build 1 -Portable
+.\build-client.ps1 -Action Build -Build 2 -Portable
 ```
 
-使用 `-Portable` 可确保客户端不嵌入本机节点，产物在 `bin/1`。首次构建会校验 Wintun SDK 和媒体源码，编译 FFmpeg、oneVPL 和 Rust 依赖。把节点的 `client.json` 放到程序旁启动。通用构建使用原项目的更新公钥，本人长期修改使用下面的独立构建，以免更新覆盖自己的改动。
+使用 `-Portable` 可确保客户端不嵌入本机节点，产物在 `bin/2`。首次构建会校验 Wintun SDK 和媒体源码，编译 FFmpeg、oneVPL 和 Rust 依赖。把节点的 `client.json` 放到程序旁启动。通用构建使用原项目的更新公钥，本人长期修改使用下面的独立构建，以免更新覆盖自己的改动。
 
 ## Linux 源码构建
 
@@ -31,9 +31,9 @@ bash start.sh test
 
 ## 替换与重新链接 FFmpeg
 
-在与发行包相同的标签下载完整 Connect 源码。对应 FFmpeg 9.1 原始包在 [Releases](https://github.com/JaredChou/Connect/releases) 的 `ffmpeg-9.1.tar.xz`。把文件改名为 `ffmpeg.tar.xz`，放在新工作目录的 `build/media/`。使用未修改的源码时，校验值应与 `scripts/build-media.ps1` 一致。要在本人电脑上试用修改过的 FFmpeg，可以从这份源码修改、重新打包，保持归档内的一层顶级目录。用 `Get-FileHash .\build\media\ffmpeg.tar.xz` 计算自己修改后的 SHA-256，只在本地脚本中替换对应 FFmpeg 那一项的预期值。保留其他包的校验和原有配置选项。
+在与发行包相同的标签下载完整 Connect 源码。对应 FFmpeg 9.1 原始包在 [Releases](https://github.com/JaredChou/Connect/releases) 的 `Connect-Update.zip` 内，文件名为 `ffmpeg-9.1.tar.xz`。把文件改名为 `ffmpeg.tar.xz`，放在新工作目录的 `build/media/`。使用未修改的源码时，校验值应与 `scripts/build-media.ps1` 一致。要在本人电脑上试用修改过的 FFmpeg，可以从这份源码修改、重新打包，保持归档内的一层顶级目录。用 `Get-FileHash .\build\media\ffmpeg.tar.xz` 计算自己修改后的 SHA-256，只在本地脚本中替换对应 FFmpeg 那一项的预期值。保留其他包的校验和原有配置选项。
 
-在干净的构建目录运行 `.\build-client.ps1 -Action Build -Build 1 -Portable`。它调用 `scripts/build-media.ps1` 和 `scripts/configure-media.sh`，把生成的静态库重新链接进 `Connect.exe`。已构建的目录会复用缓存，修改后请用新的源码副本构建。参见 [第三方许可](THIRD-PARTY.md)。
+在干净的构建目录运行 `.\build-client.ps1 -Action Build -Build 2 -Portable`。它调用 `scripts/build-media.ps1` 和 `scripts/configure-media.sh`，把生成的静态库重新链接进 `Connect.exe`。已构建的目录会复用缓存，修改后请用新的源码副本构建。参见 [第三方许可](THIRD-PARTY.md)。
 
 ## 自己管理更新密钥的独立构建
 

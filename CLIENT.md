@@ -5,7 +5,7 @@
 ## 第一次打开
 
 1. 下载 [Connect-Windows-x64.zip](https://github.com/JaredChou/Connect/releases/latest/download/Connect-Windows-x64.zip)。首次使用只要这一个 Windows 压缩包。若从发行页进入，选择这个文件，不选 `Source code`、`.xz` 或单独的 `.json`。
-2. 右键压缩包，选「全部解压」，选自己有写入权限的本地目录，例如 D 盘。打开解压出的 `Connect` 文件夹，确认能看到 `Connect.exe` 和 `connectctl.exe`。不要在压缩包预览里运行。若想核对下载，在文件夹地址栏输入 `powershell` 回车，用 `Get-FileHash` 核对 [同一版的 SHA256SUMS](https://github.com/JaredChou/Connect/releases)。下面假设你把压缩包保存在「下载」文件夹。
+2. 右键压缩包，选「全部解压」，选自己有写入权限的本地目录，例如 D 盘。打开解压出的 `Connect` 文件夹，确认能看到 `Connect.exe` 和 `connectctl.exe`。不要在压缩包预览里运行。若想核对下载，在文件夹地址栏输入 `powershell` 回车，用 `Get-FileHash` 核对 [对应发行页里的 Windows SHA-256](https://github.com/JaredChou/Connect/releases)。下面假设你把压缩包保存在「下载」文件夹。
 
    ```powershell
    Get-FileHash "$HOME\Downloads\Connect-Windows-x64.zip" -Algorithm SHA256
@@ -49,12 +49,14 @@
 
 ## 更新客户端
 
-通用版在启动并加载配置后自动查询 GitHub Releases，也可以接收节点提供的缓存版本。程序会校验发布签名、版本、长度和文件摘要。更新签名与 Windows 的软件发行者证书是两回事。遇到系统警告先核对来源和文件，不要关闭安全防护。
+通用版在启动并加载配置后自动查询 GitHub Releases，也可以接收节点提供的缓存版本。GitHub 上的 `Connect-Update.zip` 由两端共用。更新下载使用系统 HTTPS 设置，与串流的网卡选择分开。检查版本只需读取开头的 4,136 字节。支持分段下载时，Windows 只取自己的压缩数据。程序会校验发布签名、版本、长度和文件摘要。更新签名与 Windows 的软件发行者证书是两回事。遇到系统警告先核对来源和文件，不要关闭安全防护。
 
 - **窗口在前台**，有新版会提示，按弹窗确认。**最小化且空闲**时可自动安装。正在串流或虚拟网络忙碌时会推迟自动替换。更新完成会重新打开客户端。
 - 如果连接 GitHub 困难，管理员可以让自建节点 [缓存官方更新](SERVER.md#缓存与镜像)。客户端只接受内置发布公钥验证通过的官方版本。
 - **手动更新**时，退出程序，解压新 ZIP 到临时位置，先保留原程序的副本。用新版 `Connect.exe`、`connectctl.exe` 和随包说明替换原文件。保留原来旁边的 `client.json`、数据目录和 Windows 身份。打开确认正常后再清理旧版本。自动更新只换主程序，诊断工具随新 ZIP 手动换。
 - 不要用公开版覆盖已嵌入私人节点配置的旧程序。两种构建的配置和更新来源不同。
+
+**从 v0.1.0 升级**　先按 [节点升级说明](SERVER.md#更新节点) 更新 Linux 节点。新版节点缓存好 Windows 更新后，旧客户端也能收到。若节点还没有新版缓存，直接下载新的 Windows ZIP 按上面的手动步骤更换一次。v0.1.0 只认识旧的分散附件，不能从 GitHub 直接读取新的合并包。
 
 ## 遇到问题
 

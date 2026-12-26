@@ -7,7 +7,7 @@ Connect 的个人自用许可仅适用于作者享有权利的部分。第三方
 ## Windows 客户端
 
 - 本软件使用 [FFmpeg](https://ffmpeg.org/legal.html) 9.1 的 libavcodec 和 libavutil，按 [GNU LGPL 2.1 或后续版本](https://spdx.org/licenses/LGPL-2.1-or-later.html) 提供。客户端静态链接这两个库。发布构建未启用 GPL、nonfree 或 version3 选项。LGPL 2.1 全文见 `LICENSES.txt` 中的 `COPYING.LGPLv2.1`。
-- 在 [对应版本的 Releases](https://github.com/JaredChou/Connect/releases) 下载 FFmpeg 原始源码和同一标签的 Connect 源码。FFmpeg 的版本、校验值及编译参数见 `scripts/build-media.ps1` 和 `scripts/configure-media.sh`。构建时只在临时副本中调整 MSVC 版本提示的匹配方式。用户可替换 FFmpeg 源码，重新编译并链接供自己使用。为调试这类修改，可以按 LGPL 第 6 条对组合程序进行必要的逆向工程。此项权利不改变其他独立组件的许可。
+- 在 [对应版本的 Releases](https://github.com/JaredChou/Connect/releases) 下载 `Connect-Update.zip` 中的 `ffmpeg-9.1.tar.xz` 和同一标签的 Connect 源码。FFmpeg 的版本、校验值及编译参数见 `scripts/build-media.ps1` 和 `scripts/configure-media.sh`。构建时只在临时副本中调整 MSVC 版本提示的匹配方式。用户可替换 FFmpeg 源码，重新编译并链接供自己使用。为调试这类修改，可以按 LGPL 第 6 条对组合程序进行必要的逆向工程。此项权利不改变其他独立组件的许可。
 - This software is based in part on the work of the Independent JPEG Group.
 - 硬件视频接口使用 [Intel oneVPL 2.17.0](https://github.com/intel/libvpl/blob/v2.17.0/LICENSE)、[NVIDIA 编码接口头文件](https://github.com/FFmpeg/nv-codec-headers/tree/n12.2.72.0) 与 [AMD AMF 头文件](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/releases/tag/v1.5.3)。显卡驱动由用户另行安装。
 - 软件编码使用 [OpenH264 的 Rust 封装](https://github.com/ralfbiedert/openh264-rs/tree/8c6f1ccd38525d00afe9321c0c5cd90576f14cba) 和随包的 Cisco 源码，按 BSD 两条款许可提供。本项目自行编译，不能按 [Cisco 官方二进制模块的专利安排](https://www.openh264.org/faq.html) 理解。第三方代码许可和视频编码专利授权是不同事项。

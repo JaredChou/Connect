@@ -12,17 +12,19 @@ macro_rules! public_build {
             concat!("Connect/node-linux-x64/build/", stringify!($number), "/end");
     };
 }
-public_build!(1);
+public_build!(2);
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const PUBLISHER: &str = "ce4d54aaa13f8a4e6c1fd4ef963992390753fd88a399d1bbf396ea95f0638943";
 const REPO: &str = "https://github.com/JaredChou/Connect/releases";
-const MAX_MANIFEST: usize = 4096;
+pub mod bundle;
+use bundle::{Index, Span};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Asset {
     Windows,
     WindowsCli,
     LinuxNode,
+    LinuxGzip,
 }
 
 impl Asset {
@@ -31,6 +33,7 @@ impl Asset {
             Self::Windows => "Connect.exe",
             Self::WindowsCli => "connectctl.exe",
             Self::LinuxNode => "connect-node",
+            Self::LinuxGzip => "connect-node.gz",
         }
     }
     pub fn manifest(self) -> &'static str {
@@ -38,6 +41,7 @@ impl Asset {
             Self::Windows => "Connect.json",
             Self::WindowsCli => "connectctl.json",
             Self::LinuxNode => "connect-node.json",
+            Self::LinuxGzip => "connect-node.gz.json",
         }
     }
     // Preserve the original Windows update domain for the existing XZ
@@ -50,6 +54,11 @@ impl Asset {
             Self::WindowsCli => {
                 [b"Connect CLI / windows-x86_64 / v1\0".as_slice(), &legacy].concat()
             }
+            Self::LinuxGzip => [
+                b"Connect node gzip / linux-x86_64 / v1\0".as_slice(),
+                &legacy,
+            ]
+            .concat(),
             Self::LinuxNode => [b"Connect node / linux-x86_64 / v1\0".as_slice(), &legacy].concat(),
         })
     }
@@ -156,13 +165,27 @@ fn http(root: &Url) -> Result<Client> {
     let github = root.as_str() == format!("{REPO}/");
     Ok(Client::builder()
         .user_agent("Connect-Release/1")
+        // Release traffic follows the system HTTPS settings independently
+        // of the physical interface chosen for latency-sensitive streaming.
         .https_only(true)
-        .no_proxy()
-        .connect_timeout(Duration::from_secs(6))
-        .read_timeout(Duration::from_secs(15))
-        .pool_max_idle_per_host(0)
+        .connect_timeout(Duration::from_secs(14))
+        .read_timeout(Duration::from_secs(22))
+        // Keep a single connection for the latest -> tagged redirect and for
+        // the manifest -> archive pair. The short-lived client owns the pool.
+        .pool_max_idle_per_host(1)
+        .pool_idle_timeout(Duration::from_secs(15))
         .redirect(redirect::Policy::custom(move |attempt| {
             let url = attempt.url();
+            #[cfg(test)]
+            eprintln!(
+                "Official redirect {} hop {}",
+                if url.origin() == origin {
+                    "same site"
+                } else {
+                    "CDN"
+                },
+                attempt.previous().len()
+            );
             let same = url.origin() == origin;
             let cdn = github
                 && matches!(
@@ -188,61 +211,172 @@ fn http(root: &Url) -> Result<Client> {
         .build()?)
 }
 
+fn transient(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 408 | 502 | 503 | 504)
+}
+
+fn retry_transport(error: &reqwest::Error) -> bool {
+    if let Some(status) = error.status() {
+        return transient(status);
+    }
+    // Resets after the TLS handshake are SendRequest failures, and a
+    // premature end of an HTTP body is reported as a decoding error.
+    !error.is_redirect()
+        && !error.is_builder()
+        && (error.is_timeout()
+            || error.is_body()
+            || error.is_connect()
+            || error.is_request()
+            || error.is_decode())
+}
+
+// Retry only a transport failure or transient HTTP response, never a mismatch,
+// parse error, forbidden redirect or failed signature. Each attempt starts
+// afresh at the known URL rather than reusing an expiring CDN redirect.
 async fn read(
     client: &Client,
     url: Url,
-    max: usize,
+    span: Span,
     mut progress: impl FnMut(u8),
 ) -> Result<Vec<u8>> {
-    ensure!((1..=crate::MAX_UPDATE).contains(&max));
-    let seconds = if max <= MAX_MANIFEST { 12 } else { 120 };
+    range_header(span)?;
+    let mut highest = 0;
+    let mut report = |percent: u8| {
+        if percent > highest {
+            highest = percent;
+            progress(percent);
+        }
+    };
+    let total = if span.len <= bundle::PREFIX { 65 } else { 220 };
+    let until = tokio::time::Instant::now() + Duration::from_secs(total);
+    let mut retry = 0;
+    loop {
+        let result =
+            tokio::time::timeout_at(until, read_once(client, url.clone(), span, &mut report))
+                .await
+                .context("release download timed out")?;
+        match result {
+            Err(e)
+                if retry < 2
+                    && e.downcast_ref::<reqwest::Error>()
+                        .is_some_and(retry_transport) =>
+            {
+                tokio::time::sleep(Duration::from_millis([300, 1200][retry])).await;
+                retry += 1;
+            }
+            other => return other,
+        }
+    }
+}
+
+fn range_header(span: Span) -> Result<(usize, String)> {
+    let end = span
+        .start
+        .checked_add(span.len)
+        .context("invalid byte range")?;
+    ensure!(span.len > 0 && span.len <= crate::MAX_UPDATE + 128 && end <= bundle::LIMIT);
+    Ok((end, format!("{}-{}", span.start, end - 1)))
+}
+
+async fn read_once(
+    client: &Client,
+    url: Url,
+    span: Span,
+    progress: &mut impl FnMut(u8),
+) -> Result<Vec<u8>> {
+    let (end, range) = range_header(span)?;
+    let seconds = if span.len <= bundle::PREFIX { 28 } else { 160 };
     let mut response = client
         .get(url)
+        .header(reqwest::header::RANGE, format!("bytes={range}"))
+        .header(reqwest::header::ACCEPT_ENCODING, "identity")
         .timeout(Duration::from_secs(seconds))
         .send()
         .await
         .map_err(reqwest::Error::without_url)?;
+    response
+        .error_for_status_ref()
+        .map_err(reqwest::Error::without_url)?;
+    let headers = response.headers();
     ensure!(
-        response.status() == reqwest::StatusCode::OK,
-        "release HTTP {}",
-        response.status()
+        headers
+            .get(reqwest::header::CONTENT_ENCODING)
+            .is_none_or(|v| v.as_bytes().eq_ignore_ascii_case(b"identity"))
     );
-    ensure!(
-        response.content_length().is_none_or(|n| n <= max as u64),
-        "release too large"
-    );
-    let mut bytes = Vec::with_capacity(max);
-    let mut last = 0;
-    while let Some(part) = response
-        .chunk()
-        .await
-        .map_err(reqwest::Error::without_url)?
-    {
-        ensure!(part.len() <= max - bytes.len(), "release too large");
-        bytes.extend_from_slice(&part);
-        let percent = (98 * bytes.len() / max) as u8;
-        if percent > last {
-            last = percent;
-            progress(percent);
+    let mut skip = match response.status() {
+        reqwest::StatusCode::PARTIAL_CONTENT => {
+            let r = headers
+                .get(reqwest::header::CONTENT_RANGE)
+                .context("missing response range")?
+                .to_str()?;
+            let (provided, total) = r.split_once('/').context("malformed response range")?;
+            ensure!(
+                provided == format!("bytes {range}")
+                    && (end..=bundle::LIMIT).contains(&total.parse()?),
+                "invalid response range"
+            );
+            ensure!(
+                response
+                    .content_length()
+                    .is_none_or(|n| n == span.len as u64),
+                "invalid partial response"
+            );
+            0
         }
+        reqwest::StatusCode::OK => {
+            // Some mirrors only support normal GETs. Stop as soon as the
+            // requested slice has arrived, without loading the archive.
+            ensure!(
+                response
+                    .content_length()
+                    .is_none_or(|n| (end as u64..=bundle::LIMIT as u64).contains(&n)),
+                "release too large or short"
+            );
+            span.start
+        }
+        s => anyhow::bail!("release HTTP {s}"),
+    };
+    let mut bytes = Vec::with_capacity(span.len);
+    while bytes.len() < span.len {
+        let part = response
+            .chunk()
+            .await
+            .map_err(reqwest::Error::without_url)?
+            .context("truncated release")?;
+        let offset = skip.min(part.len());
+        skip -= offset;
+        let n = (span.len - bytes.len()).min(part.len() - offset);
+        bytes.extend_from_slice(&part[offset..offset + n]);
+        progress((98 * bytes.len() / span.len) as u8);
     }
-    ensure!(!bytes.is_empty(), "empty release");
+    #[cfg(test)]
+    eprintln!(
+        "Received {} bytes via HTTP {}",
+        bytes.len(),
+        response.status().as_u16()
+    );
     Ok(bytes)
 }
 
-async fn manifest(root: &Url, asset: Asset) -> Result<SignedUpdate> {
-    let url = endpoint(root, None, asset.manifest())?;
-    let bytes = read(&http(root)?, url, MAX_MANIFEST, |_| {}).await?;
-    let offer = serde_json::from_slice(&bytes)?;
-    authenticate(asset, &offer)?;
-    Ok(offer)
+// Only a verified index is retained. A user can accept an update after
+// a long pause, even if a new latest release has since appeared.
+static LAST: std::sync::Mutex<Option<Index>> = std::sync::Mutex::new(None);
+
+async fn fetch_index(client: &Client, root: &Url, version: Option<&str>) -> Result<Index> {
+    let url = endpoint(root, version, bundle::NAME)?;
+    let bytes = read(client, url, bundle::FIRST, |_| {}).await?;
+    let index = Index::decode(&bytes)?;
+    if let Ok(mut last) = LAST.lock() {
+        *last = Some(index.clone());
+    }
+    Ok(index)
 }
 
 pub async fn current(asset: Asset) -> Result<SignedUpdate> {
     let mut error = None;
     for root in sources() {
-        match manifest(&root, asset).await {
-            Ok(offer) => return Ok(offer),
+        match fetch_index(&http(&root)?, &root, None).await {
+            Ok(index) => return Ok(index.offer(asset)?.clone()),
             Err(e) => error = Some(e),
         }
     }
@@ -253,59 +387,63 @@ pub async fn latest(asset: Asset) -> Result<Option<SignedUpdate>> {
     Ok(Some(current(asset).await?).filter(|s| s.update.build > BUILD))
 }
 
-pub async fn download(asset: Asset, offer: &SignedUpdate) -> Result<Vec<u8>> {
-    verify(asset, offer)?;
-    let mut error = None;
-    for root in sources() {
-        let url = endpoint(&root, Some(&offer.update.version), asset.name())?;
-        match read(&http(&root)?, url, offer.update.len as usize, |_| {}).await {
-            Ok(bytes) if offer.update.matches(&bytes) => return Ok(bytes),
-            Ok(_) => error = Some(anyhow::anyhow!("release digest mismatch")),
-            Err(e) => error = Some(e),
-        }
-    }
-    Err(error.context("no release source")?)
-}
-
-async fn archive(
+async fn member(
     root: &Url,
+    kind: Asset,
     offer: &SignedUpdate,
     progress: &mut impl FnMut(u8),
-) -> Result<(SignedUpdate, Vec<u8>)> {
+) -> Result<(Index, Vec<u8>)> {
     let client = http(root)?;
-    let url = |name| endpoint(root, Some(&offer.update.version), name);
-    let meta = read(&client, url("Connect.xz.json")?, MAX_MANIFEST, |_| {}).await?;
-    let packed: SignedUpdate = serde_json::from_slice(&meta)?;
-    offer.check_packed(&packed, key()?, 0)?;
-    let bytes = read(
-        &client,
-        url("Connect.xz")?,
-        packed.update.len as usize,
-        progress,
-    )
-    .await?;
-    ensure!(
-        packed.update.matches(&bytes),
-        "compressed release digest mismatch"
-    );
-    Ok((packed, bytes))
+    let version = Some(offer.update.version.as_str());
+    let cached = LAST.lock().ok().and_then(|c| {
+        c.as_ref()
+            .filter(|it| it.offer(kind).ok() == Some(offer))
+            .cloned()
+    });
+    let index = if let Some(item) = cached {
+        item
+    } else {
+        fetch_index(&client, root, version).await?
+    };
+    ensure!(index.offer(kind)? == offer, "release changed");
+    let url = endpoint(root, version, bundle::NAME)?;
+    let body = read(&client, url, index.span(kind)?, progress).await?;
+    tokio::task::spawn_blocking(move || {
+        let verified = index.payload(kind, body)?;
+        Ok((index, verified))
+    })
+    .await?
 }
 
-/// Also used by a node mirroring the Windows package. Its build counter
-/// is independent of the version installed on each Windows computer.
-pub async fn windows_archive(
+async fn fetch_member(
+    kind: Asset,
     offer: &SignedUpdate,
     mut progress: impl FnMut(u8),
-) -> Result<(SignedUpdate, Vec<u8>)> {
-    authenticate(Asset::Windows, offer)?;
+) -> Result<(Index, Vec<u8>)> {
+    authenticate(kind, offer)?;
     let mut error = None;
     for root in sources() {
-        match archive(&root, offer, &mut progress).await {
+        match member(&root, kind, offer, &mut progress).await {
             Ok(pair) => return Ok(pair),
             Err(e) => error = Some(e),
         }
     }
     Err(error.context("no release source")?)
+}
+
+pub async fn download(asset: Asset, offer: &SignedUpdate) -> Result<Vec<u8>> {
+    ensure!(asset == Asset::LinuxNode);
+    verify(asset, offer)?;
+    Ok(fetch_member(asset, offer, |_| {}).await?.1)
+}
+
+/// A node can cache a Windows package even if it is itself up to date.
+pub async fn windows_archive(
+    offer: &SignedUpdate,
+    progress: impl FnMut(u8),
+) -> Result<(SignedUpdate, Vec<u8>)> {
+    let (index, bytes) = fetch_member(Asset::Windows, offer, progress).await?;
+    Ok((index.xz, bytes))
 }
 
 #[cfg(test)]
@@ -314,25 +452,23 @@ mod tests {
     #[tokio::test]
     #[ignore = "contacts the public release service, no local credentials"]
     async fn live_signed_release() -> Result<()> {
-        for kind in [Asset::Windows, Asset::LinuxNode, Asset::WindowsCli] {
+        for kind in [Asset::Windows, Asset::LinuxNode] {
             let offer = current(kind).await?;
-            ensure!(offer.update.build >= BUILD);
+            let expected = std::env::var("CONNECT_TEST_PUBLIC_BUILD")
+                .ok()
+                .map(|s| s.parse::<u64>())
+                .transpose()?;
+            if let Some(build) = expected {
+                ensure!(offer.update.build == build);
+            } else {
+                ensure!(offer.update.build >= BUILD);
+            }
             if kind == Asset::Windows {
                 let (packed, bytes) = windows_archive(&offer, |_| {}).await?;
                 ensure!(packed.update.matches(&bytes));
             } else {
-                let mut passed = false;
-                for root in sources() {
-                    let url = endpoint(&root, Some(&offer.update.version), kind.name())?;
-                    if let Ok(body) =
-                        read(&http(&root)?, url, offer.update.len as usize, |_| {}).await
-                        && offer.update.matches(&body)
-                    {
-                        passed = true;
-                        break;
-                    }
-                }
-                ensure!(passed);
+                let (_, bytes) = fetch_member(kind, &offer, |_| {}).await?;
+                ensure!(offer.update.matches(&bytes));
             }
             println!("{kind:?} {} signed bytes verified", offer.update.len);
         }
@@ -342,7 +478,12 @@ mod tests {
     #[test]
     fn every_signed_artifact_has_exactly_one_target() -> Result<()> {
         let k = SecretKey::generate();
-        let all = [Asset::Windows, Asset::LinuxNode, Asset::WindowsCli];
+        let all = [
+            Asset::Windows,
+            Asset::LinuxNode,
+            Asset::WindowsCli,
+            Asset::LinuxGzip,
+        ];
         for kind in all {
             let mut proof = sign(kind, Update::for_binary(2, "0.1.1".into(), b"same"), &k)?;
             for other in all {
@@ -352,6 +493,78 @@ mod tests {
             proof.update.build += 1;
             assert!(check(kind, &proof, k.public()).is_err());
         }
+        Ok(())
+    }
+    #[tokio::test]
+    async fn interrupted_origin_restarts_cleanly_then_stops_on_permanent_error() -> Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = Url::parse(&format!("http://{}/file", listener.local_addr()?))?;
+        let server = tokio::spawn(async move {
+            for reply in [
+                "503 Busy\r\nContent-Length: 0\r\n\r\n",
+                "200 OK\r\nContent-Length: 5\r\n\r\nHEL",
+                "200 OK\r\nContent-Length: 5\r\n\r\nHELLO",
+                "404 Missing\r\nContent-Length: 0\r\n\r\n",
+                "200 OK\r\nContent-Length: 999999999\r\n\r\nTOO LONG!!!!",
+                "206 Partial Content\r\nContent-Range: bytes 8-11/20\r\nContent-Length: 4\r\n\r\nABCD",
+                "206 Partial Content\r\nContent-Range: bytes 7-10/20\r\nContent-Length: 4\r\n\r\nABCD",
+                "200 OK\r\nContent-Length: 14\r\n\r\n12345678ABCD00",
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0; 2048];
+                let mut filled = 0;
+                while !buf[..filled].ends_with(b"\r\n\r\n") {
+                    let n = socket.read(&mut buf[filled..]).await.unwrap();
+                    assert!(n > 0);
+                    filled += n;
+                }
+                socket
+                    .write_all(format!("HTTP/1.1 {reply}").as_bytes())
+                    .await
+                    .unwrap();
+                socket.shutdown().await.unwrap();
+            }
+        });
+        let _ = iroh_relay::tls::default_provider()
+            .as_ref()
+            .clone()
+            .install_default();
+        let client = Client::builder()
+            .no_proxy()
+            .pool_max_idle_per_host(0)
+            .build()?;
+        assert_eq!(
+            read(&client, url.clone(), Span { start: 0, len: 5 }, |_| {}).await?,
+            b"HELLO"
+        );
+        let gone = read(&client, url.clone(), Span { start: 0, len: 5 }, |_| {})
+            .await
+            .unwrap_err();
+        assert_eq!(
+            gone.downcast_ref::<reqwest::Error>()
+                .unwrap()
+                .status()
+                .unwrap()
+                .as_u16(),
+            404
+        );
+        let oversized = read(&client, url.clone(), Span { start: 0, len: 5 }, |_| {})
+            .await
+            .unwrap_err();
+        assert_eq!(oversized.to_string(), "release too large or short");
+        let section = Span { start: 8, len: 4 };
+        assert_eq!(read(&client, url.clone(), section, |_| {}).await?, b"ABCD");
+        assert!(read(&client, url.clone(), section, |_| {}).await.is_err());
+        assert_eq!(read(&client, url, section, |_| {}).await?, b"ABCD");
+        assert!(
+            range_header(Span {
+                start: usize::MAX,
+                len: 2
+            })
+            .is_err()
+        );
+        tokio::time::timeout(Duration::from_secs(3), server).await??;
         Ok(())
     }
     #[test]
@@ -366,12 +579,12 @@ mod tests {
         }
         let root = base("https://cdn.test/Connect")?;
         assert_eq!(
-            endpoint(&root, Some("0.1.1"), "Connect.xz")?.as_str(),
-            "https://cdn.test/Connect/download/v0.1.1/Connect.xz"
+            endpoint(&root, Some("0.1.1"), bundle::NAME)?.as_str(),
+            "https://cdn.test/Connect/download/v0.1.1/Connect-Update.zip"
         );
         assert_eq!(
-            endpoint(&root, None, "Connect.json")?.as_str(),
-            "https://cdn.test/Connect/latest/download/Connect.json"
+            endpoint(&root, None, bundle::NAME)?.as_str(),
+            "https://cdn.test/Connect/latest/download/Connect-Update.zip"
         );
         for bad in [
             "1.2",
