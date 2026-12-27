@@ -100,6 +100,10 @@ pub enum Input {
     Release,
 }
 impl Input {
+    pub(crate) fn releases(self) -> bool {
+        matches!(self, Self::Release | Self::Key { down: false, .. } | Self::Button(_, false))
+    }
+
     pub fn permitted(self, a: Access) -> bool {
         match self {
             Self::Key { .. } => a.keyboard,
@@ -221,6 +225,9 @@ pub struct Guard {
     pub loopback_tcp: AtomicBool,
     pub(crate) realtime: std::sync::OnceLock<Box<crate::session::realtime::Sender>>,
     cancel: tokio::sync::Notify,
+    // Per call. The player opens before path selection, but host input
+    // cannot be accepted until the first nonzero session timestamp.
+    pub(crate) input_ready: AtomicBool,
     pub shield: AtomicBool,
     pub viewer_focused: AtomicBool,
     // Only these two top-level windows can keep the host pointer live.
@@ -297,6 +304,19 @@ impl Handle {
         if let Action::RemoteFocus(active) = action {
             self.guard.viewer_focused.store(active, Ordering::Release);
         }
+        // During probing nobody consumes this queue. Keeping raw motion
+        // would fill it in milliseconds, then a key-up would force a stop.
+        // The latest focus/shield values above are reread on activation.
+        // Explicit exit, permission changes and chat keep their normal path.
+        if !self.hosting
+            && matches!(
+                action,
+                Action::Input(..) | Action::Redraw | Action::PauseControl(_) | Action::RemoteFocus(_)
+            )
+            && !self.guard.input_ready.load(Ordering::Acquire)
+        {
+            return true;
+        }
         if !self.hosting
             && let Some(fast) = self.guard.realtime.get()
         {
@@ -318,15 +338,18 @@ impl Handle {
                 return ok;
             }
         }
-        let important = matches!(
-            action,
-            Action::Input(
-                _,
-                Input::Release | Input::Key { down: false, .. } | Input::Button(_, false)
-            ) | Action::SetAccess(_)
-                | Action::PauseControl(_)
-                | Action::RemoteFocus(false)
-        );
+        // Keep room for releases and control changes on the legacy lane,
+        // even if the viewer's high-polling mouse outruns the writer.
+        if matches!(action, Action::Input(_, Input::Delta(..) | Input::Move(..)) | Action::Redraw)
+            && self.tx.capacity() <= crate::input::CONTROL_RESERVE
+        {
+            return true;
+        }
+        let important = matches!(action, Action::Input(_, e) if e.releases())
+            || matches!(
+                action,
+                Action::SetAccess(_) | Action::PauseControl(_) | Action::RemoteFocus(false)
+            );
         let ok = self.tx.try_send(action).is_ok();
         if !ok && important {
             self.guard.stop();
@@ -445,6 +468,80 @@ impl Events {
 #[cfg(test)]
 mod delivery_tests {
     use super::*;
+
+    fn viewer() -> (Handle, mpsc::Receiver<Action>) {
+        let (tx, rx) = mpsc::channel(256);
+        let link = Handle {
+            id: 1,
+            peer: Prefs::default().device(iroh::SecretKey::from_bytes(&[3; 32]).public()),
+            hosting: false,
+            incoming: false,
+            tx,
+            guard: Default::default(),
+        };
+        (link, rx)
+    }
+
+    fn key(vk: u8, down: bool) -> Action {
+        Action::Input(
+            Instant::now(),
+            Input::Key {
+                vk,
+                scan: if vk == 0x11 { 0x1d } else { 0x0f },
+                extended: false,
+                down,
+            },
+        )
+    }
+
+    #[test]
+    fn reconnect_mouse_then_ctrl_or_tab_during_negotiation() {
+        for vk in [0x11, 0x09] {
+            let (link, mut rx) = viewer();
+            // The player already has focus, but path selection and probing
+            // still own the session task. No consumer until serve starts.
+            link.issue(Action::RemoteFocus(true));
+            for _ in 0..6000 {
+                link.issue(Action::Input(Instant::now(), Input::Delta(1, -1)));
+            }
+            link.issue(key(vk, true));
+            link.issue(key(vk, false));
+            assert!(!link.guard.stopped(), "released vk={vk} during path selection");
+            assert!(link.issue(Action::PauseControl(true)));
+            assert!(link.issue(Action::RemoteFocus(false)));
+            assert!(link.guard.shield.load(Ordering::Acquire));
+            assert!(!link.guard.viewer_focused.load(Ordering::Acquire));
+            assert!(rx.try_recv().is_err(), "must not replay pre-stream input");
+            assert!(link.issue(Action::Chat("hello".into())));
+            assert!(matches!(rx.try_recv(), Ok(Action::Chat(_))));
+            assert!(link.issue(Action::End));
+            assert!(link.guard.stopped());
+        }
+    }
+
+    #[test]
+    fn legacy_motion_burst_preserves_key_up_and_focus_release() {
+        let (link, mut rx) = viewer();
+        link.guard.input_ready.store(true, Ordering::Release);
+        assert!(link.issue(Action::RemoteFocus(true)));
+        assert!(link.issue(key(0x11, true)));
+        for _ in 0..6000 {
+            link.issue(Action::Input(Instant::now(), Input::Delta(1, -1)));
+        }
+        assert!(link.issue(key(0x11, false)));
+        assert!(link.issue(Action::RemoteFocus(false)));
+        assert!(!link.guard.stopped());
+        let mut steps = vec![];
+        while let Ok(action) = rx.try_recv() {
+            match action {
+                Action::Input(_, Input::Key { down, .. }) => steps.push(down),
+                Action::RemoteFocus(false) => break,
+                _ => {}
+            }
+        }
+        assert_eq!(steps, [true, false]);
+    }
+
     #[tokio::test]
     async fn critical_transition_waits_for_capacity_and_end_is_recovered_once() {
         let (tx, rx) = crossbeam_channel::bounded(1);

@@ -63,7 +63,7 @@ bash start.sh test
 节点配置目录内需有 `updates.pub`，并在 `node.json` 启用 `updates` 后重启。旧客户端必须在构建时已嵌入同一把更新公钥。未嵌入该公钥的客户端需先在本人电脑上手动替换一次。构建号使用递增的正整数。
 
 ```powershell
-.\build-client.ps1 -Action Sign -Build 2 -Version '0.1.2'
+.\build-client.ps1 -Action Sign -Build 4 -Version '0.1.3'
 ```
 
 在自己的节点 `var/data/release/` 创建受保护的更新目录。通过可信通道上传 `bin/2/` 下的 `Connect.exe`、`Connect.xz`、`Connect.xz.json`，最后放好 `Connect.json`。建议先用临时文件名上传，完整后再改名，避免客户端遇到半个包。运行 `bash start.sh notify`。客户端校验版本、签名及文件内容后才会替换程序。此机制只更新 `Connect.exe`。命令行工具要使用新版本时，从同一次构建单独复制。

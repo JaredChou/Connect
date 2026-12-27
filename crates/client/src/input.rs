@@ -8,6 +8,9 @@ use windows_sys::Win32::{
 };
 pub const MARK: usize = 0x434e4354;
 pub(crate) const MAX_INPUT_AGE: std::time::Duration = std::time::Duration::from_millis(300);
+// Both action queues hold 256 entries. Let motion yield the last slots to
+// keyboard, button, focus and permission changes under extreme backpressure.
+pub(crate) const CONTROL_RESERVE: usize = 16;
 // Leading edge is immediate. Desktop and reliable transport use a fixed
 // interval. Cumulative game datagrams can borrow two slots after idle so
 // scheduler jitter at 1000 Hz does not turn into a whole extra timer tick.

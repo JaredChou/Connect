@@ -228,10 +228,13 @@ impl Sender {
             s.pad_tail = [None; 4];
             return self.emit(&mut s, e, now);
         }
-        if !controls(guard) || now.saturating_duration_since(at) > MAX_INPUT_AGE {
+        if !controls(guard) || (!e.releases() && now.saturating_duration_since(at) > MAX_INPUT_AGE) {
             return true;
         }
         if matches!(e, Input::Delta(..) | Input::Move(..)) {
+            if self.out.capacity() <= crate::input::CONTROL_RESERVE {
+                return true;
+            }
             let fast = s.direct && matches!(e, Input::Delta(..));
             s.batch.direct_game(fast);
             if let Some((_, motion)) = s.batch.push(at, e, now)
@@ -507,6 +510,24 @@ mod tests {
             rx.try_recv()?,
             Work::Reliable(Signal::Pointer(3, 99, _, None))
         ));
+        // Withhold the relay writer. Large deltas force the accumulator
+        // to flush every sample, even on a fast machine.
+        let key = |down| Input::Key { vk: 0x11, scan: 0x1d, extended: false, down };
+        assert!(fast.input(&g, Instant::now(), key(true)));
+        for _ in 0..1024 {
+            assert!(fast.input(&g, Instant::now(), Input::Delta(20000, 0)));
+        }
+        let late = Instant::now() - MAX_INPUT_AGE - Duration::from_millis(1);
+        assert!(fast.input(&g, late, key(true)));
+        assert!(fast.input(&g, late, key(false)));
+        assert!(fast.input(&g, Instant::now(), Input::Release));
+        let mut boundaries = vec![];
+        while let Ok(item) = rx.try_recv() {
+            if let Work::Reliable(Signal::Pointer(3, 99, _, Some(e))) = item {
+                boundaries.push(e);
+            }
+        }
+        assert_eq!(boundaries, [key(true), key(false), Input::Release]);
         g.stop();
         assert!(move_mouse() && fast.pad(&g, 1, 12, Some(p)));
         assert!(rx.is_empty());

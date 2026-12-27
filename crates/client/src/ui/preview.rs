@@ -618,6 +618,8 @@ fn run_popups(check_registration: bool) -> Result<()> {
         guard: Default::default(),
     };
     let guard = link.guard.clone();
+    // This fixture bypasses the network handshake and starts mid-stream.
+    guard.input_ready.store(true, Ordering::Release);
     ui.view.session = Some(Session {
         link,
         phase: Phase::Running,

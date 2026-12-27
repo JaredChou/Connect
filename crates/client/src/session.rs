@@ -776,7 +776,7 @@ impl<'a> Ongoing<'a> {
             Action::Input(when, e) if !self.host && e.permitted(self.access) => {
                 let release = matches!(e, Input::Release);
                 if !release
-                    && (when.elapsed() > input::MAX_INPUT_AGE
+                    && ((!e.releases() && when.elapsed() > input::MAX_INPUT_AGE)
                         || self.call.guard.shield.load(Ordering::Acquire)
                         || !self.call.guard.viewer_focused.load(Ordering::Acquire))
                 {
@@ -843,6 +843,11 @@ impl<'a> Ongoing<'a> {
                     self.stamp = stamp;
                     self.sync_input();
                     self.gate.sync(self.elapsed(), stamp);
+                    // Publish readiness only after the active sender has a
+                    // usable timestamp, including on the legacy action path.
+                    if stamp != 0 && !self.call.guard.input_ready.swap(true, Ordering::AcqRel) {
+                        self.focus();
+                    }
                 } else if self.permitted(conn, self.epoch, stamp, true) {
                     self.last_input = Instant::now();
                 }
@@ -1620,13 +1625,30 @@ mod integration {
                 unreachable!()
             };
             ensure!(!access.sound && !access.keyboard && !access.mouse && !access.pads);
-            h.issue(Action::Ready(0));
+            if !h.hosting {
+                ensure!(h.issue(Action::Ready(0)));
+                // Hold the other endpoint before Ready. The viewer window
+                // already receives raw input during this part of a redial.
+                ensure!(!h.guard.input_ready.load(Ordering::Acquire));
+                ensure!(h.issue(Action::RemoteFocus(true)));
+                for _ in 0..6000 {
+                    ensure!(h.issue(Action::Input(Instant::now(), Input::Delta(1, -1))));
+                }
+                for (vk, scan) in [(0x11, 0x1d), (0x09, 0x0f), (0x41, 0x1e)] {
+                    for down in [true, false] {
+                        let key = Input::Key { vk, scan, down, extended: false };
+                        ensure!(h.issue(Action::Input(Instant::now(), key)));
+                    }
+                }
+                ensure!(!h.guard.stopped() && h.tx.capacity() >= h.tx.max_capacity() - 1);
+            }
         }
         let ((host, he), (view, ve)) = if local_host {
             ((&h1, &le), (&h2, &re))
         } else {
             ((&h2, &re), (&h1, &le))
         };
+        ensure!(host.issue(Action::Ready(0)));
         let Event::Stats(_, m) = take(
             ve,
             |e| matches!(e,Event::Stats(_,m) if m.fps>1&&m.format.is_some()),
@@ -1636,6 +1658,7 @@ mod integration {
             unreachable!()
         };
         ensure!(m.route.direct() == (direct || native) && m.format.unwrap().height == 720);
+        ensure!(view.guard.input_ready.load(Ordering::Acquire));
         if native && !direct {
             ensure!(
                 m.route
@@ -1954,6 +1977,8 @@ mod integration {
             if std::env::var_os("CONNECT_QA_DIRECT_ONLY").is_some() {
                 return Ok(());
             }
+            session(&owner, &guest, false, false, false).await?;
+            session(&owner, &guest, false, false, false).await?;
             session(&owner, &guest, true, false, true).await?;
             session(&owner, &guest, false, true, false).await?;
             session(&owner, &guest, false, true, true).await?;

@@ -112,7 +112,7 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=../../build/wintun-sdk/wintun/include/wintun.h");
     println!("cargo:rerun-if-env-changed=CONNECT_BUILD");
-    let build = std::env::var("CONNECT_BUILD").unwrap_or_else(|_| "3".into());
+    let build = std::env::var("CONNECT_BUILD").unwrap_or_else(|_| "4".into());
     println!("cargo:rustc-env=CONNECT_BUILD={build}");
     println!("cargo:rustc-env=CONNECT_RULES_ID={}", rules_id(&build));
     assert!(cfg!(windows), "Build the desktop client on Windows");

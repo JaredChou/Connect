@@ -92,6 +92,8 @@ pub struct Sample {
     pub tcp: bool,
     pub route_changed: bool,
     pub fps: u32,
+    // Milliseconds per second spent waiting for an image at the source.
+    pub capture_wait_ms: u32,
     pub receipts: usize,
     pub rtt_ms: u32,
     pub loss_per_mille: u32,
@@ -304,6 +306,28 @@ impl Policy {
     }
 }
 
+// A probe result or a busy second on its own is not a safe recovery target.
+// Remember the lower of two consecutive clean, displayed rates on this path.
+#[derive(Default)]
+struct RelayHistory {
+    previous: u32,
+    proven: u32,
+    age: u8,
+    restoring: bool,
+}
+impl RelayHistory {
+    fn sample(&mut self, rate: u32) {
+        let sustained = self.previous.min(rate);
+        self.previous = rate;
+        self.age = self.age.saturating_add(1);
+        if sustained >= self.proven || self.age >= 40 {
+            self.proven = sustained;
+            self.age = 0;
+            self.restoring = false;
+        }
+    }
+}
+
 pub struct Adaptive {
     pub policy: Policy,
     pub protected: bool,
@@ -319,6 +343,7 @@ pub struct Adaptive {
     quiet: u8,
     relay_hold: u8,
     relay_knee: u32,
+    relay_history: RelayHistory,
     pub codec: u32,
     pub software: bool,
     pub last_change: Instant,
@@ -337,6 +362,7 @@ impl Adaptive {
             quiet: 0,
             relay_hold: 0,
             relay_knee: 0,
+            relay_history: RelayHistory::default(),
             codec: policy.encoding(),
             software: false,
             last_change: Instant::now(),
@@ -457,6 +483,12 @@ impl Adaptive {
             && s.queued_ms < 36
             && drift < 35
             && s.loss_per_mille < 20;
+        let busy = confirmed >= active * 3 / 10 && s.receipts >= 4;
+        self.relay_history.sample(if clean && busy && self.protected {
+            confirmed.min(s.real_kbps).min(active)
+        } else {
+            0
+        });
         self.good = if clean {
             self.good.saturating_add(1)
         } else if pressure {
@@ -466,13 +498,26 @@ impl Adaptive {
         };
         self.relay_hold = self.relay_hold.saturating_sub(1);
         let elapsed = self.last_change.elapsed();
-        // Never repeatedly reconfigure on feedback for the previous pictures.
+        // After a cut, a long relay queue can return a whole second of
+        // feedback for the previous encoder settings. Give those pictures
+        // time to drain, but never delay a first cut or an ACK blackout.
+        let settling = self.relay_hold != 0
+            && delivered
+            && elapsed < Duration::from_millis(
+                u64::from(s.queued_ms.saturating_add(s.rtt_ms)).min(1800)
+            );
         let cut = (severe || self.bad >= 2)
+            && !settling
             && !light_delivery
             && (loaded || stalled || self.bad >= 3)
             && elapsed >= Duration::from_millis(850);
         let before = active.min(self.kbps).max(750);
         if cut {
+            // A failed recovery invalidates the old high-water mark.
+            // Do not keep overshooting a path whose capacity has changed.
+            if self.relay_history.restoring {
+                self.relay_history = RelayHistory::default();
+            }
             // Use confirmed throughput only with a backlog. A quiet desktop
             // supplies a lower bound, not the capacity of the connection.
             self.recovery = self.recovery.max(active).min(ceiling);
@@ -496,13 +541,24 @@ impl Adaptive {
         {
             // Sparse screens can restore a modest picture budget but cannot
             // justify another bandwidth increase without actual delivery.
-            let busy = confirmed >= active * 3 / 10 && s.receipts >= 4;
+            let source_limited = s.capture_wait_ms >= 400
+                && s.fps <= current.fps / 3
+                && confirmed.saturating_mul(2) >= s.real_kbps;
+            // Once the queue has drained, use previous successful delivery
+            // for a bounded recovery even if DXGI has little new to capture.
+            // Do not infer capacity from an idle screen or pad the stream.
+            let restore = if !s.blocked && delivered && (busy || source_limited) {
+                (self.relay_history.proven * 4 / 5).min(self.recovery).min(ceiling)
+            } else {
+                0
+            };
             let room = if busy {
                 ceiling
             } else {
                 // A clear static desktop benefits from a detail refresh
                 // despite compressing to a tiny fraction of its target.
                 self.recovery.max(self.policy.initial_budget()).clamp(10_000, 14_000).min(ceiling)
+                    .max(restore)
             };
             if before < room {
                 let near_limit = self.relay_knee > 0 && before >= self.relay_knee * 8 / 10;
@@ -515,10 +571,12 @@ impl Adaptive {
                 } else {
                     27
                 };
-                let raised = (before + before * gain / 100)
+                let normal = (before + before * gain / 100)
                     .max(if before < 1800 && !near_limit { 1900 } else { 0 })
                     .min(room);
-                self.kbps = raised;
+                let fast = (before * if source_limited { 3 } else { 2 }).min(restore);
+                self.relay_history.restoring |= fast > normal;
+                self.kbps = normal.max(fast);
                 if near_limit && before >= self.relay_knee {
                     self.relay_knee = 0;
                 }
@@ -580,6 +638,7 @@ impl Adaptive {
             self.recovery = 0;
             self.relay_hold = 0;
             self.relay_knee = 0;
+            self.relay_history = RelayHistory::default();
             self.good = 0;
             self.bad = 0;
             self.policy.relay = s.relay;
@@ -1385,6 +1444,112 @@ mod tests {
         tick(&mut a,&mut f,Sample{relay:true,protected:false,real_kbps:150,wire_kbps:170,
             confirmed_kbps:0,receipts:0,rtt_ms:175,blocked:true,queued_ms:320,..menu()});
         assert!(f.kbps<10000);
+    }
+    #[test]
+    fn relay_recovers_recent_displayed_capacity_after_a_long_queue() {
+        let mut p = policy();
+        p.relay = true;
+        p.viewer.choice = Settings { height: 1080, fps: 60, ..Default::default() };
+        p.viewer.hdr = false;
+        let mut a = Adaptive::new(p);
+        a.protected = true;
+        let mut f = a.target();
+        let clear = Sample {
+            relay: true, protected: false, rtt_ms: 44, receipts: 55, fps: 55,
+            real_kbps: 21_000, wire_kbps: 21_010, confirmed_kbps: 20_000,
+            ..menu()
+        };
+        for _ in 0..2 {
+            tick(&mut a, &mut f, clear);
+        }
+        let congested = Sample {
+            rtt_ms: 255, queued_ms: 1373, blocked: true, fps: 4, receipts: 4,
+            real_kbps: 1608, wire_kbps: 1612, confirmed_kbps: 1310,
+            ..clear
+        };
+        tick(&mut a, &mut f, congested);
+        let reduced = f;
+        assert!(reduced.kbps < 20_000);
+        tick(&mut a, &mut f, congested);
+        assert_eq!(f, reduced, "still receiving pre-cut pictures");
+        for _ in 0..14 {
+            tick(&mut a, &mut f, congested);
+        }
+        assert!(f.kbps <= 1500, "genuine sustained overload: {f:?}");
+        let quiet = Sample {
+            rtt_ms: 45, queued_ms: 2, capture_wait_ms: 770, fps: 5, receipts: 5,
+            real_kbps: 350, wire_kbps: 353, confirmed_kbps: 350,
+            ..clear
+        };
+        let low = f;
+        tick(&mut a, &mut f, quiet);
+        assert_eq!(f, low, "one good sample is insufficient");
+        for _ in 0..6 {
+            tick(&mut a, &mut f, quiet);
+        }
+        assert!((14_000..=16_000).contains(&f.kbps), "{f:?}");
+        tick(&mut a, &mut f, congested);
+        assert!(f.kbps < 14_000, "renewed congestion must cut again");
+        assert_eq!(a.relay_history.proven, 0);
+    }
+    #[test]
+    fn relay_recent_history_shortens_clean_sparse_recovery() {
+        fn seconds(proven: u32) -> u32 {
+            let mut p = policy();
+            p.relay = true;
+            p.viewer.choice = Settings { height: 1080, fps: 60, ..Default::default() };
+            p.viewer.hdr = false;
+            let mut a = Adaptive::new(p);
+            a.protected = true;
+            a.relay_history.proven = proven;
+            a.kbps = 1094;
+            a.recovery = 19_405;
+            a.relay_knee = 1458;
+            a.relay_hold = 3;
+            let mut f = a.target();
+            for second in 1..=20 {
+                tick(&mut a, &mut f, Sample {
+                    relay: true, protected: false, rtt_ms: 45, queued_ms: 2,
+                    capture_wait_ms: 770, fps: 5, receipts: 5, real_kbps: 350,
+                    wire_kbps: 353, confirmed_kbps: 350, ..menu()
+                });
+                if f.kbps >= 14_000 {
+                    return second;
+                }
+            }
+            panic!("failed to recover: {f:?}");
+        }
+        let (measured, unknown) = (seconds(20_000), seconds(0));
+        assert_eq!((measured, unknown), (7, 13));
+    }
+    #[test]
+    fn relay_recovery_requires_recent_consecutive_receipts_on_this_path() {
+        let mut history = RelayHistory::default();
+        for rate in [20_000, 0, 20_000] {
+            history.sample(rate);
+            assert_eq!(history.proven, 0);
+        }
+        history.sample(17_000);
+        assert_eq!(history.proven, 17_000);
+        for _ in 0..40 {
+            history.sample(0);
+        }
+        assert_eq!(history.proven, 0);
+        let mut a = game();
+        a.policy.relay = true;
+        a.relay_history.proven = 20_000;
+        a.recovery = 24_000;
+        a.kbps = 1094;
+        let mut f = a.target();
+        for i in 0..2 {
+            tick(&mut a, &mut f, Sample {
+                relay: true, route_changed: i == 0, protected: false, rtt_ms: 45,
+                fps: 4, receipts: 4, confirmed_kbps: 190, capture_wait_ms: 750,
+                ..menu()
+            });
+        }
+        assert!(f.kbps < 2200);
+        assert_eq!(a.relay_history.proven, 0);
     }
     #[test]
     fn relay_needs_receipts_and_recovers_after_a_low_probe() {

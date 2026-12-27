@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Init','Build','Test','Sign')][string]$Action='Build',
-    [ValidateRange(1,2147483647)][int]$Build=3,
+    [ValidateRange(1,2147483647)][int]$Build=4,
     [string]$Version='',
     [switch]$Portable
 )

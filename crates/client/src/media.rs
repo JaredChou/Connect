@@ -382,6 +382,8 @@ enum Adjust {
 struct Flow {
     protected: bool,
     tcp_limit: std::sync::atomic::AtomicU32,
+    // Count capture waits separately from time blocked on the send queue.
+    capture_wait_us: std::sync::atomic::AtomicU32,
     counts: Mutex<Counts>,
     redraw: AtomicBool,
     refresh: Arc<tokio::sync::Notify>,
@@ -655,6 +657,8 @@ impl Media {
             tcp,
             route_changed: route != c.last_route,
             fps,
+            capture_wait_ms: (u64::from(self.shared.capture_wait_us.swap(0, Ordering::Relaxed))
+                / ms).min(1000) as u32,
             receipts: c.feedback,
             rtt_ms: rtt,
             loss_per_mille: loss,
@@ -969,6 +973,19 @@ fn encode(
         let next = enc.step(if repeat { 0 } else { 40 }, force, repeat);
         if stopped() {
             break;
+        }
+        // A timeout with no packet is normally DXGI waiting for a desktop
+        // change. Bound the estimate to the requested wait, exclude retries
+        // and never count time spent waiting for a network permit.
+        if !repeat {
+            let waited = match &next {
+                Ok(Some(p)) => p.waited.min(40_000),
+                Ok(None) => now.elapsed().as_micros().min(40_000) as u32,
+                Err(_) => 0,
+            };
+            if waited >= 1000 {
+                flow.capture_wait_us.fetch_add(waited, Ordering::Relaxed);
+            }
         }
         let encoded = match next {
             Ok(Some(p)) => {
